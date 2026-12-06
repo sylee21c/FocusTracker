@@ -2,7 +2,6 @@ package com.example.photoviewer;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.content.res.ColorStateList;
@@ -467,7 +466,7 @@ public class FocusActivity extends Activity {
         stack(content, text("지난 세션", 23, true), 2);
         LinearLayout links = new LinearLayout(this);
         split(links, button("자리 비움 사진", () -> photoGallery(1)), 0);
-        split(links, button("사진 게시판", () -> startActivity(new Intent(this, MainActivity.class))), 8);
+        split(links, button("게시판 사진", () -> blogPhotos(1)), 8);
         stack(content, links, 13);
         if (history.length() == 0) {
             TextView empty = text("저장된 세션이 없어요.", 15, false);
@@ -701,30 +700,78 @@ public class FocusActivity extends Activity {
         });
     }
 
-    private void eventDetails(JSONObject item) {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
+    private void blogPhotos(int page) {
+        LinearLayout panel = column();
         panel.setPadding(dp(18), dp(10), dp(18), dp(12));
-        panel.addView(text(item.optString("reference"), 16, true));
-        panel.addView(text("시작 " + clock(item.optString("started_at")) + "\n종료 " +
-                (item.isNull("ended_at") ? "기록 중" : clock(item.optString("ended_at"))), 15, false));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        TextView status = text("사진 목록을 불러오는 중이에요.", 14, false);
+        stack(panel, status, 0);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("게시판 사진")
+                .setView(scroll).setPositiveButton("닫기", null).create();
+        dialog.show();
+        ApiClient api = new ApiClient(base, token);
+        network.execute(() -> {
+            try {
+                PostPage posts = api.page("", "newest", page);
+                main.post(() -> {
+                    if (!dialog.isShowing()) return;
+                    status.setText(posts.items.isEmpty() ? "게시판에 사진이 없어요." : "전체 " + posts.total + "건");
+                    for (Post post : posts.items) {
+                        String label = post.title + (post.date.isEmpty() ? "" : "\n" + post.date);
+                        stack(panel, recordButton(label,
+                                () -> showPhoto(post.title, post.text, post.image)), 8);
+                    }
+                    if (page > 1) stack(panel, button("이전 페이지", () -> {
+                        dialog.dismiss();
+                        blogPhotos(page - 1);
+                    }), 8);
+                    if (posts.hasNext) stack(panel, button("다음 페이지", () -> {
+                        dialog.dismiss();
+                        blogPhotos(page + 1);
+                    }), 8);
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (dialog.isShowing()) status.setText("게시판 사진을 불러올 수 없어요. 연결 상태를 확인해 주세요.");
+                });
+            }
+        });
+    }
+
+    private void eventDetails(JSONObject item) {
+        String title = "absence".equals(item.optString("kind")) ? "자리 비움 기록" : item.optString("app_name");
+        String details = item.optString("reference") + "\n시작 " + clock(item.optString("started_at"))
+                + "\n종료 " + (item.isNull("ended_at") ? "기록 중" : clock(item.optString("ended_at")));
+        showPhoto(title, details, item.optString("image"));
+    }
+
+    private void showPhoto(String title, String details, String image) {
+        LinearLayout panel = column();
+        panel.setPadding(dp(18), dp(10), dp(18), dp(12));
+        if (!details.isEmpty()) stack(panel, text(details, 15, false), 0);
         ImageView photo = new ImageView(this);
         photo.setAdjustViewBounds(true);
-        panel.addView(photo, new LinearLayout.LayoutParams(-1, -2));
+        stack(panel, photo, 10);
         TextView info = text("", 13, false);
-        panel.addView(info);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("absence".equals(item.optString("kind")) ? "자리 비움 기록" : item.optString("app_name"))
-                .setView(panel).setPositiveButton("닫기", null).create();
-        dialog.show();
-        String image = item.optString("image");
+        stack(panel, info, 4);
         stack(panel, text(base, 12, false), 12);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title)
+                .setView(scroll).setPositiveButton("닫기", null).create();
+        dialog.show();
         if (image.isEmpty() || "null".equals(image)) { info.setText("사진이 없는 기록입니다."); return; }
         ApiClient api = new ApiClient(base, token);
         network.execute(() -> {
             try {
                 Bitmap bitmap = api.image(image);
                 main.post(() -> { if (dialog.isShowing()) photo.setImageBitmap(bitmap); });
-            } catch (Exception error) { main.post(() -> info.setText("사진을 불러오지 못했습니다.")); }
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (dialog.isShowing()) info.setText("사진을 불러오지 못했습니다.");
+                });
+            }
         });
     }
 }
