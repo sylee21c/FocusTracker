@@ -28,7 +28,10 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -61,6 +64,11 @@ public class FocusActivity extends Activity {
     private JSONObject device = new JSONObject();
     private JSONArray history = new JSONArray();
     private TextView timer;
+    private TextView connectionStatus;
+    private TextView absenceValue;
+    private TextView applicationValue;
+    private TextView pauseValue;
+    private List<Object> renderedScreen;
     private ScrollView scroll;
     private boolean recordsVisible;
     private long sessionReceivedAt;
@@ -182,8 +190,19 @@ public class FocusActivity extends Activity {
     }
 
     private void render() {
+        String pending = preferences.getString("command|" + base, "");
+        List<Object> screen = screenState(!pending.isEmpty());
+        if (screen.equals(renderedScreen)) {
+            updateLiveViews();
+            return;
+        }
+        renderedScreen = screen;
         int scrollPosition = scroll == null ? 0 : scroll.getScrollY();
         timer = null;
+        connectionStatus = null;
+        absenceValue = null;
+        applicationValue = null;
+        pauseValue = null;
         LinearLayout outer = column();
         outer.setBackgroundColor(CANVAS);
         if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -237,16 +256,50 @@ public class FocusActivity extends Activity {
             return;
         }
 
-        String pending = preferences.getString("command|" + base, "");
         if (!pending.isEmpty()) {
             stack(content, text("서버에서 이전 요청의 결과를 확인해야 해요.", 14, true), 8);
-            stack(content, button("이전 요청 확인", this::retryCommand), 6);
+            Button retry = button("이전 요청 확인", this::retryCommand);
+            retry.setEnabled(!busy);
+            stack(content, retry, 6);
         }
         if (recordsVisible) {
             renderHistory();
         } else {
             renderSession(pending.isEmpty());
         }
+    }
+
+    private List<Object> screenState(boolean hasPendingCommand) {
+        List<Object> state = new ArrayList<>(Arrays.asList(
+                base, token.isEmpty(), selectedId, recordsVisible, errorMessage, hasPendingCommand, busy));
+        if (recordsVisible) {
+            for (int i = 0; i < history.length(); i++) {
+                JSONObject item = history.optJSONObject(i);
+                if (item == null) continue;
+                state.add(Arrays.asList(item.optString("id"), item.optString("title"),
+                        item.optString("state"), item.optString("started_at")));
+            }
+        } else if (session != null) {
+            JSONArray events = session.optJSONArray("events");
+            state.addAll(Arrays.asList(session.optString("id"), session.optString("title"),
+                    session.optString("state"), session.optString("ended_at"),
+                    session.optJSONObject("summary") != null, events == null ? "" : events.toString()));
+        }
+        return state;
+    }
+
+    private void updateLiveViews() {
+        updateTimer();
+        setTextIfChanged(connectionStatus, connectionLabel());
+        JSONObject totals = session == null ? null : session.optJSONObject("summary");
+        if (totals == null || pauseValue == null) return;
+        setTextIfChanged(absenceValue, metricValue(totals.optJSONObject("absence")));
+        setTextIfChanged(applicationValue, metricValue(totals.optJSONObject("application")));
+        setTextIfChanged(pauseValue, duration(totals.optDouble("pause_seconds")));
+    }
+
+    private void setTextIfChanged(TextView view, String value) {
+        if (view != null && !value.contentEquals(view.getText())) view.setText(value);
     }
 
     private Button tab(String label, boolean showRecords) {
@@ -329,9 +382,9 @@ public class FocusActivity extends Activity {
             renderSummary(session.optJSONObject("summary"));
             renderTimeline(ended);
         }
-        TextView connection = text(connectionLabel(), 13, false);
-        connection.setTextColor(MUTED);
-        stack(content, connection, 20);
+        connectionStatus = text(connectionLabel(), 13, false);
+        connectionStatus.setTextColor(MUTED);
+        stack(content, connectionStatus, 20);
         TextView server = text(base, 12, false);
         server.setTextColor(MUTED);
         stack(content, server, 4);
@@ -358,25 +411,27 @@ public class FocusActivity extends Activity {
         LinearLayout metrics = column();
         metrics.setPadding(dp(13), dp(3), dp(13), dp(3));
         metrics.setBackground(surface(PAPER, 16, LINE));
-        JSONObject absence = totals.optJSONObject("absence");
-        JSONObject application = totals.optJSONObject("application");
-        metric(metrics, "자리 비움", absence == null ? "—" :
-                absence.optInt("count") + "회  /  " + duration(absence.optDouble("seconds")));
-        metric(metrics, "지정 앱", application == null ? "—" :
-                application.optInt("count") + "회  /  " + duration(application.optDouble("seconds")));
-        metric(metrics, "휴식 시간", duration(totals.optDouble("pause_seconds")));
+        absenceValue = metric(metrics, "자리 비움", metricValue(totals.optJSONObject("absence")));
+        applicationValue = metric(metrics, "지정 앱", metricValue(totals.optJSONObject("application")));
+        pauseValue = metric(metrics, "휴식 시간", duration(totals.optDouble("pause_seconds")));
         stack(content, metrics, 8);
     }
 
-    private void metric(LinearLayout panel, String label, String value) {
+    private String metricValue(JSONObject metric) {
+        return metric == null ? "—" : metric.optInt("count") + "회  /  " + duration(metric.optDouble("seconds"));
+    }
+
+    private TextView metric(LinearLayout panel, String label, String value) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(9), 0, dp(9));
         TextView name = text(label, 14, false);
         name.setTextColor(MUTED);
         row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(text(value, 15, true));
+        TextView amount = text(value, 15, true);
+        row.addView(amount);
         panel.addView(row);
+        return amount;
     }
 
     private void renderTimeline(boolean ended) {
@@ -465,7 +520,7 @@ public class FocusActivity extends Activity {
         if ("running".equals(session.optString("state"))) {
             seconds += Math.max(0, SystemClock.elapsedRealtime() - sessionReceivedAt) / 1000.0;
         }
-        timer.setText(duration(seconds));
+        setTextIfChanged(timer, duration(seconds));
     }
 
     private void updateSession(JSONObject next) {
