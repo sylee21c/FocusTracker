@@ -1,0 +1,11 @@
+{
+  "file": "focustracker-server.zip",
+  "sha256": "f466d92d955bd90e445ac3a49262212f989fb2f481f6a6cbe776790a41b230b5",
+  "files": 66,
+  "excludes": [
+    "database",
+    "uploaded media",
+    "local credentials",
+    "YOLO weights"
+  ]
+}

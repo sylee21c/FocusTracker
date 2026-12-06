@@ -4,6 +4,7 @@
   "django_focus_suite_passed_in_submission_layout": 14,
   "edge_unit_tests_passed_in_submission_layout": 11,
   "android_build_and_unit_test_task_passed_in_submission_layout": true,
+  "android_unit_tests_passed": 9,
   "controlled_local_http": {
     "short_absence_events": 0,
     "long_absence_seconds": 17,

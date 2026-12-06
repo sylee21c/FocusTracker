@@ -5,7 +5,7 @@ Set these values for your own account. Do not commit the deployed secret key.
 import os
 import sys
 
-PROJECT = '/home/YOUR_USERNAME/PhotoBlogProject02/PhotoBlogServer'
+PROJECT = '/home/YOUR_USERNAME/FocusTracker/Service_System'
 sys.path.insert(0, PROJECT)
 os.environ['DJANGO_SETTINGS_MODULE'] = 'config.settings'
 os.environ['DJANGO_DEBUG'] = '0'
