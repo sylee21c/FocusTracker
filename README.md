@@ -7,7 +7,6 @@
 처음 한 번 PowerShell에서 서버와 로컬 계정을 준비합니다.
 
 ```powershell
-cd "C:\Users\black\OneDrive\Desktop\시윤\모웹프\FinalTerm\FocusTracker"
 powershell -ExecutionPolicy Bypass -File .\scripts\setup-focus.ps1
 ```
 
@@ -39,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-focus.ps1 -Calibrate -A
 2. 책상 영역에서 사람이 10초 연속 사라지면 이탈이 시작된 시각과 빈자리 사진을 저장합니다. 사람이 돌아오면 구간을 닫습니다.
 3. 지정 앱이 전면 창에 열린 동안 앱 사용 구간을 기록합니다.
 4. 휴식을 누르면 집계를 멈추고, 계속하기를 누르면 다시 시작합니다.
-5. 종료 후 유형별 합계와 타임라인을 확인합니다. 자리 비움 항목에서 사진을 엽니다.
+5. 종료 후 유형별 합계와 타임라인을 확인합니다. `자리 비움 사진`을 누르면 본인 계정의 사진을 최근 순서로 20장씩 볼 수 있습니다. 기록 번호를 누르면 해당 사진이 열립니다.
 
 PC가 기록을 전송하면 터미널에 `5625-...`로 시작하는 기록 번호와 웹 상세 주소가 표시됩니다. 같은 서버 계정으로 로그인한 뒤 `/focus/`에서 웹 기록을 열고 Android 타임라인에서 같은 번호를 확인합니다. 기말 식별번호 접두사는 서버의 `FOCUS_EVIDENCE_PREFIX` 환경변수로 설정할 수 있습니다.
 
@@ -58,6 +57,16 @@ PC가 기록을 전송하면 터미널에 `5625-...`로 시작하는 기록 번�
 `verify-focus.py`는 임시 DB와 실제 로컬 HTTP 서버에서 시간과 검출 입력을 재생합니다. 기존 작업 DB와 사진은 그대로 유지합니다. 검증 범위와 결과는 `evidence`에 있습니다.
 
 Android 빌드는 `scripts/build-android.ps1`, 서버 ZIP은 `scripts/package_server.py`로 생성합니다. 클라우드 절차는 [PythonAnywhere 설정](docs/PYTHONANYWHERE.md)에 있습니다.
+
+## 환경변수
+
+| 시스템 | 환경변수 |
+| --- | --- |
+| Django 배포 | `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` |
+| Django 저장 경로 | `DJANGO_DB_PATH`, `DJANGO_MEDIA_ROOT`, `FOCUS_MEDIA_ROOT` |
+| 기록 번호 | `FOCUS_EVIDENCE_PREFIX` |
+| Windows 기록기 | `FOCUS_TOKEN` |
+| Android 빌드 | `ANDROID_HOME`, `JAVA_HOME` |
 
 실제 웹캠으로 자리 이탈과 복귀를 촬영하는 최종 시연, 실제 지정 게임의 전면 전환 시연, PythonAnywhere 기말 서버 배포는 추가 확인이 필요합니다.
 

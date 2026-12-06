@@ -96,6 +96,8 @@ def main():
             absence = next(item for item in data['events'] if item['kind'] == 'absence')
             image = absence['image']
             assert absence['reference'].startswith('5625-')
+            gallery = client.get('/api/focus/event-images/')
+            assert gallery['count'] == 1 and gallery['results'][0]['reference'] == absence['reference']
             assert http.get(image, timeout=5).content == photo.getvalue()
             assert requests.get(image, timeout=5).status_code in (401, 403)
             assert requests.get(absence['web_url'], timeout=5, allow_redirects=False).status_code == 302
@@ -130,6 +132,7 @@ def main():
                 'changed_event_http_status': 409, 'pause_added_events': 0,
                 'snapshot_http_and_bytes_verified': True, 'reopened_queue_empty': outbox.count() == 0,
                 'shared_reference': absence['reference'], 'anonymous_photo_blocked': True,
+                'gallery_lists_same_record': True,
                 'web_detail_and_authenticated_photo_verified': True,
             }
             evidence = ROOT / 'evidence'

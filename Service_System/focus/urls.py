@@ -2,6 +2,7 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
+    path('event-images/', views.event_images, name='focus-event-images'),
     path('event-images/<uuid:event_id>/', views.event_image, name='focus-event-image'),
     path('health/', views.health),
     path('sessions/', views.sessions),

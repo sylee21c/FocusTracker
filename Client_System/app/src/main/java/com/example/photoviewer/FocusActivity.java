@@ -222,6 +222,7 @@ public class FocusActivity extends Activity {
             }
         }
         content.addView(button(busy ? "불러오는 중" : "새로고침", () -> refresh(true)));
+        content.addView(button("자리 비움 사진", () -> photoGallery(1)));
         content.addView(text("지난 세션", 18, true));
         for (int i = 0; i < history.length(); i++) {
             JSONObject past = history.optJSONObject(i);
@@ -386,6 +387,40 @@ public class FocusActivity extends Activity {
             } catch (Exception error) { address.setError(error.getMessage()); }
         }));
         dialog.show();
+    }
+
+    private void photoGallery(int page) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(10), dp(18), dp(12));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        TextView status = text("사진 목록을 불러오는 중입니다.", 14, false);
+        panel.addView(status);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("자리 비움 사진")
+                .setView(scroll).setPositiveButton("닫기", null).create();
+        dialog.show();
+        ApiClient api = new ApiClient(base, token);
+        network.execute(() -> {
+            try {
+                JSONObject result = new JSONObject(api.request("GET", "/api/focus/event-images/?page=" + page, null, null));
+                JSONArray photos = result.getJSONArray("results");
+                boolean hasNext = !result.isNull("next");
+                main.post(() -> {
+                    if (!dialog.isShowing()) return;
+                    status.setText(photos.length() == 0 ? "저장된 사진이 없습니다." : "전체 " + result.optInt("count") + "장");
+                    for (int i = 0; i < photos.length(); i++) {
+                        JSONObject item = photos.optJSONObject(i);
+                        if (item != null) panel.addView(button(item.optString("reference") + "\n"
+                                + date(item.optString("started_at")), () -> eventDetails(item)));
+                    }
+                    if (page > 1) panel.addView(button("이전 사진", () -> { dialog.dismiss(); photoGallery(page - 1); }));
+                    if (hasNext) panel.addView(button("다음 사진", () -> { dialog.dismiss(); photoGallery(page + 1); }));
+                });
+            } catch (Exception error) {
+                main.post(() -> { if (dialog.isShowing()) status.setText("사진 목록을 불러오지 못했습니다. 연결을 확인하세요."); });
+            }
+        });
     }
 
     private void eventDetails(JSONObject item) {

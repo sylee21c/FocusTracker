@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.permissions import AllowAny
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from .models import BehaviorEvent, EdgeDevice, SessionCommand, SessionPause, StudySession
@@ -41,6 +42,16 @@ def web_records(request):
 def web_event(request, event_id):
     item = get_object_or_404(owned_events(request), pk=event_id)
     return render(request, 'focus/event.html', {'item': item})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def event_images(request):
+    items = owned_events(request).filter(kind='absence').exclude(image='').order_by('-started_at', '-pk')
+    paginator = PageNumberPagination()
+    paginator.page_size = 20
+    page = paginator.paginate_queryset(items, request)
+    return paginator.get_paginated_response(EventSerializer(page, many=True, context={'request': request}).data)
 
 
 @api_view(['GET'])
