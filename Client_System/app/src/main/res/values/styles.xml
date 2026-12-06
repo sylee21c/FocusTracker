@@ -8,4 +8,10 @@
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
+    <style name="FocusTheme" parent="AppTheme">
+        <item name="android:colorAccent">#5043BF</item>
+        <item name="android:windowBackground">#F5F6FA</item>
+        <item name="android:statusBarColor">#F5F6FA</item>
+        <item name="android:navigationBarColor">#F5F6FA</item>
+    </style>
 </resources>

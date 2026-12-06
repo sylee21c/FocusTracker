@@ -5,10 +5,14 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
-import android.graphics.Color;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.WindowInsets;
@@ -26,15 +30,22 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
-import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** Study controls and server-calculated interval summaries. */
 public class FocusActivity extends Activity {
-    private static final int INK = 0xff183b38;
-    private static final int GREEN = 0xff245f51;
+    private static final int CANVAS = 0xfff5f6fa;
+    private static final int PAPER = 0xffffffff;
+    private static final int INK = 0xff202334;
+    private static final int MUTED = 0xff606579;
+    private static final int ACCENT = 0xff5043bf;
+    private static final int LAVENDER = 0xffeeecfb;
+    private static final int LINE = 0xffe1e4ee;
+    private static final int TIMER_PANEL = 0xff24223d;
+    private static final int TIMER_MUTED = 0xffd4cfec;
+    private static final int WARNING = 0xff91472c;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private SharedPreferences preferences;
@@ -50,6 +61,9 @@ public class FocusActivity extends Activity {
     private JSONObject device = new JSONObject();
     private JSONArray history = new JSONArray();
     private TextView timer;
+    private ScrollView scroll;
+    private boolean recordsVisible;
+    private long sessionReceivedAt;
     private LinearLayout content;
 
     private final Runnable poll = new Runnable() {
@@ -73,7 +87,10 @@ public class FocusActivity extends Activity {
         base = preferences.getString("server", ServerAddress.DEFAULT);
         vault = new TokenVault(preferences);
         token = vault.load(base);
-        if (state != null) selectedId = state.getString("selected", "");
+        if (state != null) {
+            selectedId = state.getString("selected", "");
+            recordsVisible = state.getBoolean("records");
+        }
         render();
     }
 
@@ -94,6 +111,7 @@ public class FocusActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("selected", selectedId);
+        state.putBoolean("records", recordsVisible);
         super.onSaveInstanceState(state);
     }
 
@@ -109,27 +127,65 @@ public class FocusActivity extends Activity {
         view.setText(value);
         view.setTextSize(size);
         view.setTextColor(INK);
-        if (bold) view.setTypeface(null, android.graphics.Typeface.BOLD);
-        view.setPadding(0, dp(7), 0, dp(7));
+        if (bold) view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         return view;
     }
 
+    private GradientDrawable surface(int fill, int radius, int border) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(dp(radius));
+        if (border != 0) shape.setStroke(dp(1), border);
+        return shape;
+    }
+
     private Button button(String title, Runnable action) {
+        return actionButton(title, ACCENT, LAVENDER, action);
+    }
+
+    private Button actionButton(String title, int foreground, int background, Runnable action) {
         Button view = new Button(this);
         view.setText(title);
         view.setAllCaps(false);
-        view.setTextColor(GREEN);
+        view.setTextSize(14);
+        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        view.setTextColor(new ColorStateList(new int[][] {
+                new int[] {-android.R.attr.state_enabled}, new int[] {}
+        }, new int[] {background == ACCENT ? TIMER_MUTED : MUTED, foreground}));
+        view.setMinHeight(dp(48));
+        view.setMinWidth(0);
+        view.setMinimumWidth(0);
+        view.setPadding(dp(13), dp(7), dp(13), dp(7));
+        view.setStateListAnimator(null);
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x244a40a0),
+                surface(background, 13, 0), null));
         view.setOnClickListener(v -> action.run());
         return view;
     }
 
+    private LinearLayout column() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        return panel;
+    }
+
+    private void stack(LinearLayout panel, android.view.View row, int top) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(top);
+        panel.addView(row, params);
+    }
+
+    private void split(LinearLayout panel, android.view.View element, int gap) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMarginStart(dp(gap));
+        panel.addView(element, params);
+    }
+
     private void render() {
-        int scrollPosition = 0;
-        if (content != null && content.getParent() instanceof ScrollView)
-            scrollPosition = ((ScrollView) content.getParent()).getScrollY();
-        LinearLayout outer = new LinearLayout(this);
-        outer.setOrientation(LinearLayout.VERTICAL);
-        outer.setBackgroundColor(0xfff6f8f4);
+        int scrollPosition = scroll == null ? 0 : scroll.getScrollY();
+        timer = null;
+        LinearLayout outer = column();
+        outer.setBackgroundColor(CANVAS);
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             outer.setOnApplyWindowInsetsListener((v, insets) -> {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
@@ -137,105 +193,249 @@ public class FocusActivity extends Activity {
                 return insets;
             });
         }
-        ScrollView scroll = new ScrollView(this);
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(22), dp(14), dp(22), dp(24));
-        scroll.addView(content);
-        final int restorePosition = scrollPosition;
-        scroll.post(() -> scroll.scrollTo(0, restorePosition));
-        outer.addView(scroll);
-        setContentView(outer);
+
+        LinearLayout heading = column();
+        heading.setPadding(dp(20), dp(10), dp(20), dp(4));
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(text("FocusTracker", 25, true), new LinearLayout.LayoutParams(0, -2, 1));
-        header.addView(button("설정", this::settings));
-        content.addView(header);
-        content.addView(text(base, 11, false));
+        header.addView(actionButton("설정", INK, PAPER, this::settings));
+        heading.addView(header);
+        outer.addView(heading);
+
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        content = column();
+        content.setPadding(dp(20), dp(12), dp(20), dp(24));
+        scroll.addView(content);
+        outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (!token.isEmpty()) {
+            LinearLayout navigation = new LinearLayout(this);
+            navigation.setPadding(dp(20), dp(6), dp(20), dp(8));
+            split(navigation, tab("공부", false), 0);
+            split(navigation, tab("기록", true), 8);
+            outer.addView(navigation);
+        }
+        setContentView(outer);
+        if (scrollPosition > 0) {
+            ScrollView currentScroll = scroll;
+            currentScroll.post(() -> currentScroll.scrollTo(0, scrollPosition));
+        }
+
         if (!errorMessage.isEmpty()) {
-            TextView warning = text(errorMessage, 13, false);
-            warning.setTextColor(0xff9a3f22);
-            content.addView(warning);
+            TextView warning = text(errorMessage, 14, false);
+            warning.setTextColor(WARNING);
+            warning.setPadding(dp(14), dp(11), dp(14), dp(11));
+            warning.setBackground(surface(0xffffefe7, 12, 0));
+            stack(content, warning, 0);
         }
         if (token.isEmpty()) {
-            content.addView(text("로그인하고 공부 세션을 시작하세요.", 18, true));
-            content.addView(button("서버 설정 및 로그인", this::settings));
+            stack(content, text("공부 세션", 24, true), 12);
+            stack(content, text("서버에 로그인하면 기록을 불러올 수 있어요.", 15, false), 8);
+            stack(content, actionButton("서버 설정 및 로그인", PAPER, ACCENT, this::settings), 18);
             return;
         }
-        boolean online = device.optBoolean("online");
-        String camera = device.optString("camera_state");
-        String cameraLabel = "present".equals(camera) ? "자리 감지됨" :
-                "absent".equals(camera) ? "빈자리 감지됨" : "error".equals(camera) ? "카메라 오류" : "카메라 확인 중";
-        content.addView(text(online ? "PC 연결됨 / " + cameraLabel : "PC 연결 대기", 13, false));
-        if (device.optInt("queue_pending") > 0) content.addView(text("PC 전송 대기 " + device.optInt("queue_pending") + "건", 13, false));
+
         String pending = preferences.getString("command|" + base, "");
         if (!pending.isEmpty()) {
-            content.addView(text("처리 결과를 확인 중인 명령이 있습니다.", 14, true));
-            content.addView(button("같은 명령 다시 확인", this::retryCommand));
+            stack(content, text("서버에서 이전 요청의 결과를 확인해야 해요.", 14, true), 8);
+            stack(content, button("이전 요청 확인", this::retryCommand), 6);
         }
-        if (!selectedId.isEmpty()) {
-            content.addView(button("진행 중 세션으로", () -> { selectedId = ""; refresh(true); }));
-        }
-        if (session == null) {
-            content.addView(text("오늘의 공부를 시작해 보세요.", 20, true));
-            Button start = button("공부 시작", () -> sendCommand("start"));
-            start.setEnabled(!busy && pending.isEmpty());
-            content.addView(start);
-            timer = null;
+        if (recordsVisible) {
+            renderHistory();
         } else {
-            String state = session.optString("state");
-            content.addView(text(session.optString("title", "공부 세션"), 21, true));
-            content.addView(text("running".equals(state) ? "공부 중" : "paused".equals(state) ? "휴식 중" : "종료된 세션", 16, true));
-            timer = text("", 36, true);
-            content.addView(timer);
-            updateTimer();
-            if (!"ended".equals(state)) {
-                LinearLayout actions = new LinearLayout(this);
-                Button pause = button("paused".equals(state) ? "계속하기" : "휴식", () -> sendCommand("paused".equals(state) ? "resume" : "pause"));
-                Button stop = button("종료", () -> new AlertDialog.Builder(this).setTitle("세션을 종료할까요?")
-                        .setPositiveButton("종료", (d, w) -> sendCommand("stop")).setNegativeButton("계속 공부", null).show());
-                pause.setEnabled(!busy && pending.isEmpty());
-                stop.setEnabled(!busy && pending.isEmpty());
-                actions.addView(pause, new LinearLayout.LayoutParams(0, -2, 1));
-                actions.addView(stop, new LinearLayout.LayoutParams(0, -2, 1));
-                content.addView(actions);
-            }
-            JSONObject totals = session.optJSONObject("summary");
-            if (totals != null) {
-                content.addView(text("세션 기록", 18, true));
-                metric("자리 비움", totals.optJSONObject("absence"));
-                metric("지정 앱", totals.optJSONObject("application"));
-                content.addView(text("휴식  " + duration(totals.optDouble("pause_seconds")), 16, false));
-            }
-            content.addView(text("타임라인", 18, true));
-            JSONArray events = session.optJSONArray("events");
-            if (events == null || events.length() == 0) content.addView(text("아직 기록된 구간이 없습니다.", 14, false));
-            if (events != null) for (int i = events.length() - 1; i >= 0; i--) {
-                JSONObject item = events.optJSONObject(i);
-                if (item == null) continue;
-                String kind = "absence".equals(item.optString("kind")) ? "자리 비움" : item.optString("app_name");
-                String end = item.isNull("ended_at") ? ("ended".equals(state) ? clock(session.optString("ended_at")) : "기록 중") : clock(item.optString("ended_at"));
-                String reference = item.optString("reference");
-                String label = kind + (reference.isEmpty() ? "" : "  " + reference)
-                        + "\n" + clock(item.optString("started_at")) + " ~ " + end;
-                content.addView(button(label, () -> eventDetails(item)));
-            }
+            renderSession(pending.isEmpty());
         }
-        content.addView(button(busy ? "불러오는 중" : "새로고침", () -> refresh(true)));
-        content.addView(button("자리 비움 사진", () -> photoGallery(1)));
-        content.addView(text("지난 세션", 18, true));
+    }
+
+    private Button tab(String label, boolean showRecords) {
+        boolean selected = recordsVisible == showRecords;
+        Button button = actionButton(label, selected ? ACCENT : MUTED, selected ? LAVENDER : CANVAS, () -> {
+            if (recordsVisible == showRecords) return;
+            recordsVisible = showRecords;
+            if (!showRecords) selectedId = "";
+            scroll.scrollTo(0, 0);
+            render();
+            refresh(true);
+        });
+        button.setSelected(selected);
+        return button;
+    }
+
+    private void renderSession(boolean commandsAllowed) {
+        boolean reviewing = !selectedId.isEmpty();
+        if (reviewing) {
+            stack(content, actionButton("진행 중 세션 보기", ACCENT, PAPER, () -> {
+                selectedId = "";
+                session = null;
+                scroll.scrollTo(0, 0);
+                render();
+                refresh(true);
+            }), 0);
+        }
+
+        String state = session == null ? "" : session.optString("state");
+        boolean paused = "paused".equals(state);
+        boolean ended = "ended".equals(state);
+        LinearLayout card = column();
+        card.setPadding(dp(20), dp(20), dp(20), dp(20));
+        card.setBackground(surface(TIMER_PANEL, 22, 0));
+        String heading = session == null ? "오늘의 공부"
+                : session.optString("title", "공부 세션");
+        TextView title = text(heading, 20, true);
+        title.setTextColor(PAPER);
+        stack(card, title, 0);
+
+        TextView status = text(session == null
+                ? new SimpleDateFormat("M월 d일 EEEE", Locale.KOREAN).format(new Date())
+                : ended ? "공부 완료" : paused ? "휴식 중" : "공부 중", 14, false);
+        status.setTextColor(TIMER_MUTED);
+        stack(card, status, 5);
+
+        timer = text("00:00:00", 48, false);
+        timer.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        timer.setFontFeatureSettings("tnum");
+        timer.setTextColor(PAPER);
+        timer.setGravity(Gravity.CENTER);
+        stack(card, timer, 18);
+        TextView caption = text("공부 시간", 13, false);
+        caption.setTextColor(TIMER_MUTED);
+        caption.setGravity(Gravity.CENTER);
+        stack(card, caption, 0);
+        updateTimer();
+
+        if (session == null && !reviewing) {
+            Button start = actionButton("공부 시작", PAPER, ACCENT, () -> sendCommand("start"));
+            start.setEnabled(commandsAllowed && !busy);
+            stack(card, start, 22);
+        } else if (session != null && !ended) {
+            LinearLayout actions = new LinearLayout(this);
+            Button pause = actionButton(paused ? "계속하기" : "휴식", PAPER, ACCENT,
+                    () -> sendCommand(paused ? "resume" : "pause"));
+            Button stop = actionButton("종료", PAPER, 0xff3a3754, () -> new AlertDialog.Builder(this)
+                    .setTitle("세션을 종료할까요?")
+                    .setPositiveButton("종료", (d, w) -> sendCommand("stop"))
+                    .setNegativeButton("취소", null).show());
+            pause.setEnabled(commandsAllowed && !busy);
+            stop.setEnabled(commandsAllowed && !busy);
+            split(actions, pause, 0);
+            split(actions, stop, 9);
+            stack(card, actions, 22);
+        }
+        stack(content, card, 12);
+
+        if (session != null) {
+            renderSummary(session.optJSONObject("summary"));
+            renderTimeline(ended);
+        }
+        TextView connection = text(connectionLabel(), 13, false);
+        connection.setTextColor(MUTED);
+        stack(content, connection, 20);
+        TextView server = text(base, 12, false);
+        server.setTextColor(MUTED);
+        stack(content, server, 4);
+        stack(content, actionButton("새로고침", ACCENT, PAPER, () -> refresh(true)), 10);
+    }
+
+    private String connectionLabel() {
+        if (!device.optBoolean("online")) return "PC 연결 대기";
+        String camera = device.optString("camera_state");
+        String status;
+        switch (camera) {
+            case "present": status = "자리 감지됨"; break;
+            case "absent": status = "빈자리 감지됨"; break;
+            case "error": status = "웹캠 연결 확인"; break;
+            default: status = "웹캠 대기 중";
+        }
+        int queued = device.optInt("queue_pending");
+        return "PC 연결됨   /   " + status + (queued > 0 ? "   /   전송 대기 " + queued + "건" : "");
+    }
+
+    private void renderSummary(JSONObject totals) {
+        if (totals == null) return;
+        stack(content, text("세션 요약", 18, true), 23);
+        LinearLayout metrics = column();
+        metrics.setPadding(dp(13), dp(3), dp(13), dp(3));
+        metrics.setBackground(surface(PAPER, 16, LINE));
+        JSONObject absence = totals.optJSONObject("absence");
+        JSONObject application = totals.optJSONObject("application");
+        metric(metrics, "자리 비움", absence == null ? "—" :
+                absence.optInt("count") + "회  /  " + duration(absence.optDouble("seconds")));
+        metric(metrics, "지정 앱", application == null ? "—" :
+                application.optInt("count") + "회  /  " + duration(application.optDouble("seconds")));
+        metric(metrics, "휴식 시간", duration(totals.optDouble("pause_seconds")));
+        stack(content, metrics, 8);
+    }
+
+    private void metric(LinearLayout panel, String label, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(9), 0, dp(9));
+        TextView name = text(label, 14, false);
+        name.setTextColor(MUTED);
+        row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(text(value, 15, true));
+        panel.addView(row);
+    }
+
+    private void renderTimeline(boolean ended) {
+        stack(content, text("타임라인", 18, true), 22);
+        JSONArray events = session.optJSONArray("events");
+        if (events == null || events.length() == 0) {
+            TextView empty = text("아직 기록된 구간이 없어요.", 14, false);
+            empty.setTextColor(MUTED);
+            stack(content, empty, 8);
+            return;
+        }
+        for (int i = events.length() - 1; i >= 0; i--) {
+            JSONObject item = events.optJSONObject(i);
+            if (item == null) continue;
+            String kind = "absence".equals(item.optString("kind")) ? "자리 비움" : item.optString("app_name");
+            String reference = item.optString("reference");
+            String end = item.isNull("ended_at")
+                    ? (ended ? clock(session.optString("ended_at")) : "기록 중") : clock(item.optString("ended_at"));
+            String label = kind + (reference.isEmpty() ? "" : "  " + reference)
+                    + "\n" + clock(item.optString("started_at")) + " ~ " + end;
+            stack(content, recordButton(label, () -> eventDetails(item)), 8);
+        }
+    }
+
+    private Button recordButton(String label, Runnable action) {
+        Button row = actionButton(label, INK, PAPER, action);
+        row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        row.setMinHeight(dp(55));
+        return row;
+    }
+
+    private void renderHistory() {
+        stack(content, text("지난 세션", 23, true), 2);
+        LinearLayout links = new LinearLayout(this);
+        split(links, button("자리 비움 사진", () -> photoGallery(1)), 0);
+        split(links, button("사진 게시판", () -> startActivity(new Intent(this, MainActivity.class))), 8);
+        stack(content, links, 13);
+        if (history.length() == 0) {
+            TextView empty = text("저장된 세션이 없어요.", 15, false);
+            empty.setTextColor(MUTED);
+            stack(content, empty, 20);
+        }
         for (int i = 0; i < history.length(); i++) {
             JSONObject past = history.optJSONObject(i);
             if (past == null) continue;
             String id = past.optString("id");
-            String label = date(past.optString("started_at")) + "  " + ("ended".equals(past.optString("state")) ? "완료" : "진행 중");
-            content.addView(button(label, () -> { selectedId = id; refresh(false); }));
+            String state = past.optString("state");
+            String label = past.optString("title", "공부 세션") + "  /  "
+                    + ("ended".equals(state) ? "완료" : "진행 중") + "\n" + date(past.optString("started_at"));
+            stack(content, recordButton(label, () -> {
+                selectedId = id;
+                session = null;
+                recordsVisible = false;
+                scroll.scrollTo(0, 0);
+                render();
+                refresh(false);
+            }), i == 0 ? 16 : 8);
         }
-        content.addView(button("사진 게시판", () -> startActivity(new Intent(this, MainActivity.class))));
-    }
-
-    private void metric(String label, JSONObject item) {
-        if (item != null) content.addView(text(label + "  " + item.optInt("count") + "회  " + duration(item.optDouble("seconds")), 16, false));
+        stack(content, actionButton("새로고침", ACCENT, PAPER, () -> refresh(true)), 13);
     }
 
     private static long timestamp(String value) {
@@ -259,8 +459,18 @@ public class FocusActivity extends Activity {
 
     private void updateTimer() {
         if (timer == null || session == null) return;
-        long end = session.isNull("ended_at") ? System.currentTimeMillis() : timestamp(session.optString("ended_at"));
-        timer.setText(duration((end - timestamp(session.optString("started_at"))) / 1000.0));
+        JSONObject totals = session.optJSONObject("summary");
+        if (totals == null) return;
+        double seconds = totals.optDouble("elapsed_seconds", 0) - totals.optDouble("pause_seconds", 0);
+        if ("running".equals(session.optString("state"))) {
+            seconds += Math.max(0, SystemClock.elapsedRealtime() - sessionReceivedAt) / 1000.0;
+        }
+        timer.setText(duration(seconds));
+    }
+
+    private void updateSession(JSONObject next) {
+        session = next;
+        sessionReceivedAt = SystemClock.elapsedRealtime();
     }
 
     private void refresh(boolean includeHistory) {
@@ -279,7 +489,14 @@ public class FocusActivity extends Activity {
                 main.post(() -> {
                     if (current != generation || isFinishing()) return;
                     busy = false;
-                    session = next; device = nextDevice; history = rows; errorMessage = "";
+                    device = nextDevice;
+                    history = rows;
+                    errorMessage = "";
+                    if (!selected.equals(selectedId)) {
+                        refresh(false);
+                        return;
+                    }
+                    updateSession(next);
                     render();
                 });
             } catch (Exception error) { failed(current, error); }
@@ -320,7 +537,7 @@ public class FocusActivity extends Activity {
                 preferences.edit().remove("command|" + origin).commit();
                 main.post(() -> {
                     if (current != generation || isFinishing()) return;
-                    busy = false; session = next; errorMessage = "";
+                    busy = false; updateSession(next); errorMessage = "";
                     selectedId = "ended".equals(next.optString("state")) ? next.optString("id") : "";
                     render(); refresh(true);
                 });
@@ -339,9 +556,15 @@ public class FocusActivity extends Activity {
         main.post(() -> {
             if (current != generation || isFinishing()) return;
             busy = false;
-            errorMessage = error instanceof ApiClient.ApiException && ((ApiClient.ApiException) error).status == 404
-                    ? "집중 트래커 서버 주소인지 확인하세요."
-                    : "연결을 확인하고 다시 시도하세요. " + error.getMessage();
+            if (error instanceof ApiClient.ApiException) {
+                int status = ((ApiClient.ApiException) error).status;
+                if (status == 401 || status == 403) errorMessage = "설정에서 다시 로그인해 주세요.";
+                else if (status == 404) errorMessage = "설정에서 FocusTracker 서버 주소를 확인해 주세요.";
+                else if (status == 409) errorMessage = "세션 상태가 바뀌었어요. 새로고침한 뒤 다시 시도해 주세요.";
+                else errorMessage = "서버 응답을 확인해 주세요. (HTTP " + status + ")";
+            } else {
+                errorMessage = "서버에 연결할 수 없어요. 주소와 연결 상태를 확인해 주세요.";
+            }
             render();
         });
     }
@@ -359,7 +582,7 @@ public class FocusActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("서버 및 계정").setView(form)
                 .setPositiveButton("로그인", null).setNegativeButton("닫기", null)
                 .setNeutralButton("로그아웃", (d, w) -> {
-                    generation++; busy = false; vault.clear(); token = ""; session = null; history = new JSONArray(); render();
+                    generation++; busy = false; vault.clear(); token = ""; session = null; selectedId = ""; recordsVisible = false; history = new JSONArray(); render();
                 }).create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (busy) return;
@@ -378,7 +601,7 @@ public class FocusActivity extends Activity {
                             try {
                                 vault.save(origin, auth); base = origin; token = auth;
                                 preferences.edit().putString("server", origin).putString("focus_username", user).apply();
-                                session = null; selectedId = ""; history = new JSONArray(); busy = false;
+                                session = null; selectedId = ""; recordsVisible = false; history = new JSONArray(); busy = false;
                                 errorMessage = ""; render(); refresh(true);
                             } catch (Exception error) { failed(current, error); }
                         });
@@ -439,6 +662,7 @@ public class FocusActivity extends Activity {
                 .setView(panel).setPositiveButton("닫기", null).create();
         dialog.show();
         String image = item.optString("image");
+        stack(panel, text(base, 12, false), 12);
         if (image.isEmpty() || "null".equals(image)) { info.setText("사진이 없는 기록입니다."); return; }
         ApiClient api = new ApiClient(base, token);
         network.execute(() -> {
