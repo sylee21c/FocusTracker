@@ -215,7 +215,10 @@ public class FocusActivity extends Activity {
                 if (item == null) continue;
                 String kind = "absence".equals(item.optString("kind")) ? "자리 비움" : item.optString("app_name");
                 String end = item.isNull("ended_at") ? ("ended".equals(state) ? clock(session.optString("ended_at")) : "기록 중") : clock(item.optString("ended_at"));
-                content.addView(button(clock(item.optString("started_at")) + " ~ " + end + "  " + kind, () -> eventDetails(item)));
+                String reference = item.optString("reference");
+                String label = kind + (reference.isEmpty() ? "" : "  " + reference)
+                        + "\n" + clock(item.optString("started_at")) + " ~ " + end;
+                content.addView(button(label, () -> eventDetails(item)));
             }
         }
         content.addView(button(busy ? "불러오는 중" : "새로고침", () -> refresh(true)));
@@ -389,6 +392,7 @@ public class FocusActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(18), dp(10), dp(18), dp(12));
+        panel.addView(text(item.optString("reference"), 16, true));
         panel.addView(text("시작 " + clock(item.optString("started_at")) + "\n종료 " +
                 (item.isNull("ended_at") ? "기록 중" : clock(item.optString("ended_at"))), 15, false));
         ImageView photo = new ImageView(this);

@@ -1,13 +1,26 @@
 from rest_framework import serializers
+from rest_framework.reverse import reverse
 
 from .models import BehaviorEvent, StudySession
 from .summary import summary
 
 
 class EventSerializer(serializers.ModelSerializer):
+    reference = serializers.ReadOnlyField()
+    image = serializers.SerializerMethodField()
+    web_url = serializers.SerializerMethodField()
+
+    def get_image(self, item):
+        if item.image:
+            return reverse('focus-event-image', args=[item.pk], request=self.context.get('request'))
+        return None
+
+    def get_web_url(self, item):
+        return reverse('focus-event-page', args=[item.pk], request=self.context.get('request'))
+
     class Meta:
         model = BehaviorEvent
-        fields = ['id', 'kind', 'app_name', 'started_at', 'ended_at', 'image', 'received_at']
+        fields = ['id', 'reference', 'web_url', 'kind', 'app_name', 'started_at', 'ended_at', 'image', 'received_at']
 
 
 class SessionSerializer(serializers.ModelSerializer):

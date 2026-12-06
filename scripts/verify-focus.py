@@ -25,7 +25,7 @@ def main():
     with TemporaryDirectory(prefix='focus-http-') as temporary:
         directory = Path(temporary)
         env = dict(os.environ, DJANGO_DB_PATH=str(directory / 'test.sqlite3'),
-                   DJANGO_MEDIA_ROOT=str(directory / 'media'), PYTHONUTF8='1')
+                   DJANGO_MEDIA_ROOT=str(directory / 'media'), FOCUS_MEDIA_ROOT=str(directory / 'focus-media'), PYTHONUTF8='1')
         python = ROOT / '.venv/Scripts/python.exe'
         manage = ROOT / 'Service_System/manage.py'
         token = secrets.token_hex(20)
@@ -90,8 +90,12 @@ def main():
             data = client.get(f'/api/focus/sessions/{sid}/')
             assert data['summary']['absence'] == {'seconds': 17.0, 'count': 1}
             assert data['summary']['application'] == {'seconds': 4.0, 'count': 1}
-            image = next(item['image'] for item in data['events'] if item['kind'] == 'absence')
-            assert requests.get(image, timeout=5).content == photo.getvalue()
+            absence = next(item for item in data['events'] if item['kind'] == 'absence')
+            image = absence['image']
+            assert absence['reference'].startswith('5625-')
+            assert http.get(image, timeout=5).content == photo.getvalue()
+            assert requests.get(image, timeout=5).status_code in (401, 403)
+            assert requests.get(absence['web_url'], timeout=5, allow_redirects=False).status_code == 302
             replay = post(f'/api/focus/sessions/{sid}/events/', trace_messages[0])
             assert replay.status_code == 200
             assert len(client.get(f'/api/focus/sessions/{sid}/')['events']) == 2
@@ -113,6 +117,7 @@ def main():
                 'absence_seconds': 17, 'application_seconds': 4, 'event_count_after_replay': 2,
                 'changed_event_http_status': 409, 'pause_added_events': 0,
                 'snapshot_http_and_bytes_verified': True, 'reopened_queue_empty': outbox.count() == 0,
+                'shared_reference': absence['reference'], 'anonymous_photo_blocked': True,
             }
             evidence = ROOT / 'evidence'
             evidence.mkdir(exist_ok=True)

@@ -5,7 +5,10 @@ from datetime import timedelta
 
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
-from django.http import JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
+from django.contrib.auth.decorators import login_required
+from django.core.files.storage import default_storage
+from django.shortcuts import render
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
@@ -22,6 +25,39 @@ def session_data(session, request):
 
 def owned_sessions(request):
     return StudySession.objects.filter(owner=request.user).prefetch_related('events', 'pauses')
+
+
+def owned_events(request):
+    return BehaviorEvent.objects.filter(session__owner=request.user).select_related('session')
+
+
+@login_required
+def web_records(request):
+    records = owned_events(request).order_by('-started_at')[:100]
+    return render(request, 'focus/records.html', {'records': records})
+
+
+@login_required
+def web_event(request, event_id):
+    item = get_object_or_404(owned_events(request), pk=event_id)
+    return render(request, 'focus/event.html', {'item': item})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def event_image(request, event_id):
+    item = get_object_or_404(owned_events(request), pk=event_id)
+    if not item.image:
+        raise Http404
+    try:
+        stream = item.image.open('rb')
+    except FileNotFoundError:
+        # Older development records were created in MEDIA_ROOT.
+        try:
+            stream = default_storage.open(item.image.name, 'rb')
+        except FileNotFoundError:
+            raise Http404
+    return FileResponse(stream, content_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
 
 
 @api_view(['GET'])

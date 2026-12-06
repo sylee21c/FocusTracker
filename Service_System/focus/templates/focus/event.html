@@ -1,0 +1,13 @@
+{% extends "blog/base.html" %}
+{% block title %}{{ item.reference }} | FocusTracker{% endblock %}
+{% block content %}
+<p><a href="{% url 'focus-records' %}">학습 기록 목록</a></p>
+<h1>{{ item.reference }} / {{ item.get_kind_display }}</h1>
+<p>{{ item.session.title }}{% if item.app_name %} / {{ item.app_name }}{% endif %}</p>
+<dl>
+  <dt>시작</dt><dd>{{ item.started_at|date:"Y-m-d H:i:s" }}</dd>
+  <dt>종료</dt><dd>{{ item.ended_at|date:"Y-m-d H:i:s"|default:"기록 중" }}</dd>
+  <dt>서버 수신 시각</dt><dd>{{ item.received_at|date:"Y-m-d H:i:s" }}</dd>
+</dl>
+{% if item.image %}<img style="display:block;width:100%;max-width:800px;height:auto" src="{% url 'focus-event-image' item.pk %}" alt="PC에서 전송한 자리 비움 사진">{% endif %}
+{% endblock %}

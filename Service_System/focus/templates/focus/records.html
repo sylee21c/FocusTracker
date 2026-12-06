@@ -1,0 +1,11 @@
+{% extends "blog/base.html" %}
+{% block title %}FocusTracker 학습 기록{% endblock %}
+{% block content %}
+<h1>학습 기록</h1>
+<ul>
+{% for item in records %}
+  <li><a href="{% url 'focus-event-page' item.pk %}">{{ item.reference }} / {{ item.get_kind_display }}</a>
+    <time>{{ item.started_at|date:"Y-m-d H:i:s" }}</time></li>
+{% empty %}<li>PC에서 전송한 기록이 없습니다.</li>{% endfor %}
+</ul>
+{% endblock %}

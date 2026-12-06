@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.core.files.storage import FileSystemStorage
 from django.utils import timezone
 
 
@@ -42,6 +43,10 @@ def event_image(instance, filename):
     return f'focus/{instance.session_id}/{instance.id}.jpg'
 
 
+def focus_photo_storage():
+    return FileSystemStorage(location=settings.FOCUS_MEDIA_ROOT)
+
+
 class BehaviorEvent(models.Model):
     id = models.UUIDField(primary_key=True)
     session = models.ForeignKey(StudySession, related_name='events', on_delete=models.CASCADE)
@@ -49,9 +54,13 @@ class BehaviorEvent(models.Model):
     app_name = models.CharField(max_length=120, blank=True)
     started_at = models.DateTimeField()
     ended_at = models.DateTimeField(null=True, blank=True)
-    image = models.ImageField(upload_to=event_image, blank=True)
+    image = models.ImageField(upload_to=event_image, storage=focus_photo_storage, blank=True)
     image_sha256 = models.CharField(max_length=64, blank=True)
     received_at = models.DateTimeField(default=timezone.now)
+
+    @property
+    def reference(self):
+        return f'{settings.FOCUS_EVIDENCE_PREFIX}-{self.id.hex[:12].upper()}'
 
 
 class EdgeDevice(models.Model):

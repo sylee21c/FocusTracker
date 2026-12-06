@@ -1,4 +1,5 @@
 from contextlib import ExitStack
+from datetime import datetime
 import json
 from pathlib import Path
 
@@ -46,8 +47,11 @@ class FocusClient:
             print(f'FOCUS blocked sequence={sequence} HTTP={response.status_code}; retained for inspection', flush=True)
             return True
         response.raise_for_status()
-        if response.status_code not in (200, 201) or response.json().get('id') != fields['id']:
+        item = response.json()
+        if response.status_code not in (200, 201) or item.get('id') != fields['id']:
             raise RuntimeError('Server did not acknowledge this event')
         outbox.acknowledge(sequence)
-        print(f'FOCUS delivered event={fields["id"]} closed={bool(fields["ended_at"])}', flush=True)
+        state = 'closed' if item.get('ended_at') else 'open'
+        print(f'{datetime.now():%Y-%m-%d %H:%M:%S} FOCUS {item.get("reference", fields["id"])} '
+              f'{item["kind"]} {state} HTTP {response.status_code} {item.get("web_url", "")}', flush=True)
         return True

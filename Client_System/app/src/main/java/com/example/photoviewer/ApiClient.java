@@ -96,6 +96,14 @@ public final class ApiClient {
         HttpURLConnection connection = (HttpURLConnection) source.openConnection();
         try {
             connection.setConnectTimeout(10000); connection.setReadTimeout(15000);
+            connection.setInstanceFollowRedirects(false);
+            URL server = new URL(base);
+            if (!token.isEmpty() && source.getProtocol().equals(server.getProtocol())
+                    && source.getHost().equalsIgnoreCase(server.getHost())
+                    && effectivePort(source) == effectivePort(server)
+                    && source.getPath().startsWith("/api/focus/event-images/")) {
+                connection.setRequestProperty("Authorization", "Token " + token);
+            }
             if (connection.getResponseCode() != 200) throw new IOException("사진 다운로드 실패");
             byte[] data = read(connection.getInputStream(), 11 * 1024 * 1024);
             Bitmap bitmap = decodeImage(data);
@@ -103,6 +111,9 @@ public final class ApiClient {
             if(imageCache!=null)try { imageCache.put(cacheKey,data); } catch(IOException ignored) { }
             return bitmap;
         } finally { connection.disconnect(); }
+    }
+    private static int effectivePort(URL address) {
+        return address.getPort() == -1 ? address.getDefaultPort() : address.getPort();
     }
     private Bitmap decodeImage(byte[] data) {
         BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;

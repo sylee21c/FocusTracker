@@ -5,6 +5,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from blog import views
+from focus import views as focus_views
 
 router = DefaultRouter()
 router.register('Post', views.PostViewSet, basename='post-api')
@@ -16,6 +17,8 @@ urlpatterns = [
     path('api/token/', views.LoginTokenView.as_view(), name='api-token'),
     path('api/me/', views.account_profile, name='account-profile'),
     path('api/health/', views.health, name='health'),
+    path('focus/', focus_views.web_records, name='focus-records'),
+    path('focus/events/<uuid:event_id>/', focus_views.web_event, name='focus-event-page'),
     path('api/focus/', include('focus.urls')),
     path('api_root/', include(router.urls)),
     path('', include('blog.urls')),
