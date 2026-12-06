@@ -29,6 +29,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-focus.ps1 -Calibrate -A
 
 `notepad.exe`는 집계 여부를 확인할 테스트 앱입니다. 실제 사용할 때는 `-Apps "게임실행파일.exe,다른앱.exe"`처럼 지정합니다. 웹캠 영상 위에 영역과 사람 검출 상자, 현재 세션 상태가 나타납니다. q 또는 Ctrl+C로 종료합니다.
 
+`powershell -ExecutionPolicy Bypass -File .\scripts\start-focus.ps1 -ConfigureApps`로 실행파일 이름을 입력하고 저장할 수 있습니다. 이후에는 `-Apps` 없이 실행해도 저장된 목록을 사용합니다.
+
 다른 PC에 설치할 때는 Python 3.12로 `scripts/setup-edge.ps1`을 실행해 CPU용 PyTorch와 YOLOv5 환경을 준비합니다. 현재 작업 PC의 `.venv-edge`는 기존 공통평가에 설치한 Python 3.12 패키지를 재사용합니다.
 
 ## 사용 흐름
@@ -38,6 +40,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-focus.ps1 -Calibrate -A
 3. 지정 앱이 전면 창에 열린 동안 앱 사용 구간을 기록합니다.
 4. 휴식을 누르면 집계를 멈추고, 계속하기를 누르면 다시 시작합니다.
 5. 종료 후 유형별 합계와 타임라인을 확인합니다. 자리 비움 항목에서 사진을 엽니다.
+
+PC가 기록을 전송하면 터미널에 `5625-...`로 시작하는 기록 번호와 웹 상세 주소가 표시됩니다. 같은 서버 계정으로 로그인한 뒤 `/focus/`에서 웹 기록을 열고 Android 타임라인에서 같은 번호를 확인합니다. 기말 식별번호 접두사는 서버의 `FOCUS_EVIDENCE_PREFIX` 환경변수로 설정할 수 있습니다.
 
 자리 비움과 지정 앱 시간은 각각 계산합니다. 동일 유형에서 겹치는 구간은 한 번만 합산하고, 휴식 시간과 세션 밖의 시간은 제외합니다. 카메라 오류나 검은 화면은 확인 불가 상태로 처리합니다. 앱 사용 기록에는 지정한 실행파일 이름과 시각을 저장합니다.
 

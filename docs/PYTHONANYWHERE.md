@@ -30,6 +30,6 @@ PC의 인증 토큰은 해당 서버의 `/api/token/`에서 발급받아 현재 
 powershell -ExecutionPolicy Bypass -File .\scripts\start-focus.ps1 -Server "https://blackponge.pythonanywhere.com" -Apps "notepad.exe"
 ```
 
-Android 설정에도 같은 HTTPS 주소를 입력합니다. 앱에서 세션 시작, PC의 상태 반영, 자리 비움 사진 조회, 휴식 및 종료 후 합계를 확인합니다.
+Android 설정에도 같은 HTTPS 주소를 입력합니다. 앱에서 세션을 시작한 뒤 자리 비움 기록을 만듭니다. PC 터미널에서 `5625-...` 번호와 상세 주소를 확인하고, 같은 계정으로 로그인한 웹 상세와 Android 타임라인에서 번호가 일치하는지 확인합니다. 새 자리 비움 사진은 서버의 `.runtime/focus-media`에 저장되며 앱과 웹에서 인증을 거쳐 조회합니다.
 
 기존 공통평가 서비스와 같은 도메인을 사용하면 Web 설정 변경 시 기말 서버가 서비스됩니다. 이 문서는 배포 절차이며 현재 프로젝트의 실제 클라우드 배포 상태는 검증 결과에서 확인합니다.

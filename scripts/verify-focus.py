@@ -29,11 +29,14 @@ def main():
         python = ROOT / '.venv/Scripts/python.exe'
         manage = ROOT / 'Service_System/manage.py'
         token = secrets.token_hex(20)
+        password = secrets.token_urlsafe(20)
         env['FOCUS_HTTP_TEST_TOKEN'] = token
+        env['FOCUS_HTTP_TEST_PASSWORD'] = password
         subprocess.run([str(python), str(manage), 'migrate', '--noinput'], env=env, check=True, stdout=subprocess.DEVNULL)
         seed = ('import os; from django.contrib.auth import get_user_model; '
                 'from rest_framework.authtoken.models import Token; '
-                'u=get_user_model().objects.create_user(username="integration"); '
+                'u=get_user_model().objects.create_user(username="integration",'
+                'password=os.environ["FOCUS_HTTP_TEST_PASSWORD"]); '
                 'Token.objects.create(user=u,key=os.environ["FOCUS_HTTP_TEST_TOKEN"])')
         subprocess.run([str(python), str(manage), 'shell', '-c', seed], env=env, check=True, stdout=subprocess.DEVNULL)
         with socket.socket() as probe:
@@ -96,6 +99,15 @@ def main():
             assert http.get(image, timeout=5).content == photo.getvalue()
             assert requests.get(image, timeout=5).status_code in (401, 403)
             assert requests.get(absence['web_url'], timeout=5, allow_redirects=False).status_code == 302
+            with requests.Session() as web:
+                login_url = origin + '/accounts/login/'
+                web.get(login_url, timeout=5).raise_for_status()
+                web.post(login_url, data={'username': 'integration', 'password': password,
+                         'csrfmiddlewaretoken': web.cookies['csrftoken']}, timeout=5).raise_for_status()
+                page = web.get(absence['web_url'], timeout=5)
+                page.raise_for_status()
+                assert absence['reference'] in page.text
+                assert web.get(image, timeout=5).content == photo.getvalue()
             replay = post(f'/api/focus/sessions/{sid}/events/', trace_messages[0])
             assert replay.status_code == 200
             assert len(client.get(f'/api/focus/sessions/{sid}/')['events']) == 2
@@ -118,6 +130,7 @@ def main():
                 'changed_event_http_status': 409, 'pause_added_events': 0,
                 'snapshot_http_and_bytes_verified': True, 'reopened_queue_empty': outbox.count() == 0,
                 'shared_reference': absence['reference'], 'anonymous_photo_blocked': True,
+                'web_detail_and_authenticated_photo_verified': True,
             }
             evidence = ROOT / 'evidence'
             evidence.mkdir(exist_ok=True)
