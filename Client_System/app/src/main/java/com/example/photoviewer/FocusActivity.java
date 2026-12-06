@@ -48,6 +48,8 @@ public class FocusActivity extends Activity {
     private static final int TIMER_PANEL = 0xff24223d;
     private static final int TIMER_MUTED = 0xffd4cfec;
     private static final int WARNING = 0xff91472c;
+    private static final int AWAY_PANEL = 0xff6a2939;
+    private static final int DISTRACTION_PANEL = 0xff613c24;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private SharedPreferences preferences;
@@ -282,7 +284,8 @@ public class FocusActivity extends Activity {
             JSONArray events = session.optJSONArray("events");
             state.addAll(Arrays.asList(session.optString("id"), session.optString("title"),
                     session.optString("state"), session.optString("ended_at"),
-                    session.optJSONObject("summary") != null, events == null ? "" : events.toString()));
+                    session.optJSONObject("summary") != null, focusStatus(),
+                    events == null ? "" : events.toString()));
         }
         return state;
     }
@@ -330,9 +333,12 @@ public class FocusActivity extends Activity {
         String state = session == null ? "" : session.optString("state");
         boolean paused = "paused".equals(state);
         boolean ended = "ended".equals(state);
+        String focus = focusStatus();
+        boolean away = "absence".equals(focus);
+        boolean distracted = "application".equals(focus);
         LinearLayout card = column();
         card.setPadding(dp(20), dp(20), dp(20), dp(20));
-        card.setBackground(surface(TIMER_PANEL, 22, 0));
+        card.setBackground(surface(away ? AWAY_PANEL : distracted ? DISTRACTION_PANEL : TIMER_PANEL, 22, 0));
         String heading = session == null ? "오늘의 공부"
                 : session.optString("title", "공부 세션");
         TextView title = text(heading, 20, true);
@@ -341,9 +347,19 @@ public class FocusActivity extends Activity {
 
         TextView status = text(session == null
                 ? new SimpleDateFormat("M월 d일 EEEE", Locale.KOREAN).format(new Date())
-                : ended ? "공부 완료" : paused ? "휴식 중" : "공부 중", 14, false);
+                : ended ? "공부 완료" : paused ? "휴식 중" : away ? "자리 비움 감지"
+                : distracted ? "지정 앱 사용 중" : "공부 중", 14, away || distracted);
         status.setTextColor(TIMER_MUTED);
         stack(card, status, 5);
+        if (away || distracted) {
+            String app = session.optJSONObject("summary").optString("focus_app");
+            String message = away ? "자리로 돌아오면 타이머가 다시 시작돼요."
+                    : (app.isEmpty() ? "지정 앱" : app) + "에서 나오면 타이머가 다시 시작돼요.";
+            TextView notice = text(message, 14, false);
+            notice.setTextColor(PAPER);
+            notice.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            stack(card, notice, 6);
+        }
 
         timer = text("00:00:00", 48, false);
         timer.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
@@ -351,7 +367,7 @@ public class FocusActivity extends Activity {
         timer.setTextColor(PAPER);
         timer.setGravity(Gravity.CENTER);
         stack(card, timer, 18);
-        TextView caption = text("공부 시간", 13, false);
+        TextView caption = text(away || distracted ? "공부 시간 집계 중지" : "공부 시간", 13, false);
         caption.setTextColor(TIMER_MUTED);
         caption.setGravity(Gravity.CENTER);
         stack(card, caption, 0);
@@ -511,12 +527,20 @@ public class FocusActivity extends Activity {
         return String.format(Locale.KOREA, "%02d:%02d:%02d", total / 3600, total / 60 % 60, total % 60);
     }
 
+    private String focusStatus() {
+        JSONObject totals = session == null ? null : session.optJSONObject("summary");
+        return totals == null ? "" : totals.optString("focus_status");
+    }
+
     private void updateTimer() {
         if (timer == null || session == null) return;
         JSONObject totals = session.optJSONObject("summary");
         if (totals == null) return;
-        double seconds = totals.optDouble("elapsed_seconds", 0) - totals.optDouble("pause_seconds", 0);
-        if ("running".equals(session.optString("state"))) {
+        double seconds = totals.optDouble("focus_seconds",
+                totals.optDouble("elapsed_seconds", 0) - totals.optDouble("pause_seconds", 0));
+        String focus = totals.optString("focus_status");
+        if ("running".equals(session.optString("state"))
+                && !"absence".equals(focus) && !"application".equals(focus)) {
             seconds += Math.max(0, SystemClock.elapsedRealtime() - sessionReceivedAt) / 1000.0;
         }
         setTextIfChanged(timer, duration(seconds));

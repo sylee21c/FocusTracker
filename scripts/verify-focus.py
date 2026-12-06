@@ -93,6 +93,8 @@ def main():
             data = client.get(f'/api/focus/sessions/{sid}/')
             assert data['summary']['absence'] == {'seconds': 17.0, 'count': 1}
             assert data['summary']['application'] == {'seconds': 4.0, 'count': 1}
+            assert data['summary']['focus_status'] == 'focused'
+            assert abs((data['summary']['elapsed_seconds'] - data['summary']['focus_seconds']) - 17) < 0.11
             absence = next(item for item in data['events'] if item['kind'] == 'absence')
             image = absence['image']
             assert absence['reference'].startswith('5625-')
@@ -129,6 +131,7 @@ def main():
                 'passed': True, 'transport': 'real local HTTP', 'input': 'controlled timestamp and detection trace',
                 'actual_webcam_used': False, 'short_absence_events': 0,
                 'absence_seconds': 17, 'application_seconds': 4, 'event_count_after_replay': 2,
+                'focus_excluded_seconds': 17, 'focus_resumed_after_events': True,
                 'changed_event_http_status': 409, 'pause_added_events': 0,
                 'snapshot_http_and_bytes_verified': True, 'reopened_queue_empty': outbox.count() == 0,
                 'shared_reference': absence['reference'], 'anonymous_photo_blocked': True,

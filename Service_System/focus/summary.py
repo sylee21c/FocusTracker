@@ -23,6 +23,8 @@ def summary(session, now=None):
         (max(p.started_at, session.started_at), min(p.ended_at or end, end))
         for p in session.pauses.all()])
     totals = {}
+    open_events = {}
+    excluded = list(pauses)
     for kind in ('absence', 'application'):
         intervals = []
         count = 0
@@ -31,6 +33,11 @@ def summary(session, now=None):
                 continue
             start = max(event.started_at, session.started_at)
             stop = min(event.ended_at or end, end)
+            if event.ended_at is None:
+                # A manual pause ends a live observation even if the edge's close is still queued.
+                stop = min(stop, next((left for left, right in pauses if right > start), end))
+                if stop == end and start < stop:
+                    open_events[kind] = event
             pieces = [(start, stop)] if stop > start else []
             for pause_start, pause_end in pauses:
                 remaining = []
@@ -47,8 +54,21 @@ def summary(session, now=None):
                 count += 1
                 intervals.extend(pieces)
         totals[kind] = {'seconds': round(seconds(intervals), 1), 'count': count}
+        excluded.extend(intervals)
+    elapsed = max(0, (end - session.started_at).total_seconds())
+    if session.state != 'running':
+        focus_status = session.state
+    elif 'absence' in open_events:
+        focus_status = 'absence'
+    elif 'application' in open_events:
+        focus_status = 'application'
+    else:
+        focus_status = 'focused'
     return {
-        'elapsed_seconds': round(max(0, (end - session.started_at).total_seconds()), 1),
+        'elapsed_seconds': round(elapsed, 1),
         'pause_seconds': round(seconds(pauses), 1),
+        'focus_seconds': round(max(0, elapsed - seconds(excluded)), 1),
+        'focus_status': focus_status,
+        'focus_app': open_events['application'].app_name if focus_status == 'application' else '',
         **totals,
     }

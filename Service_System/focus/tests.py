@@ -91,9 +91,11 @@ class SessionApiTests(APITestCase):
         path = f'/api/focus/sessions/{session["id"]}/events/'
         payload = self.payload()
         self.assertEqual(self.client.post(path, payload).status_code, 201)
+        self.assertEqual(self.client.get('/api/focus/active/').json()['summary']['focus_status'], 'absence')
         self.assertEqual(self.client.post(path, payload).status_code, 200)
         closed = {**payload, 'ended_at': timezone.now().isoformat()}
         self.assertEqual(self.client.post(path, closed).status_code, 200)
+        self.assertEqual(self.client.get('/api/focus/active/').json()['summary']['focus_status'], 'focused')
         self.assertEqual(self.client.post(path, closed).status_code, 200)
         self.assertEqual(self.client.post(path, {**closed, 'ended_at': (timezone.now() + timedelta(seconds=1)).isoformat()}).status_code, 409)
         self.assertEqual(self.client.post(path, {**payload, 'kind': 'application', 'app_name': 'game.exe'}).status_code, 409)
@@ -161,6 +163,40 @@ class SessionApiTests(APITestCase):
         self.assertEqual(result['pause_seconds'], 20)
         self.assertEqual(result['absence']['seconds'], 70)
         self.assertEqual(result['application']['seconds'], 10)
+        self.assertEqual(result['focus_seconds'], 10)
+        self.assertEqual(result['focus_status'], 'ended')
+
+    def test_focus_freezes_for_distractions_and_resumes_after_they_close(self):
+        start = timezone.now() - timedelta(minutes=1)
+        session = StudySession.objects.create(owner=self.user, started_at=start)
+        app = BehaviorEvent.objects.create(id=uuid.uuid4(), session=session, kind='application',
+                                           app_name='game.exe', started_at=start + timedelta(seconds=5))
+        app_only = summary(session, now=start + timedelta(seconds=9))
+        self.assertEqual((app_only['focus_status'], app_only['focus_app'], app_only['focus_seconds']),
+                         ('application', 'game.exe', 5))
+        away = BehaviorEvent.objects.create(id=uuid.uuid4(), session=session, kind='absence',
+                                            started_at=start + timedelta(seconds=10))
+        snapshot = summary(session, now=start + timedelta(seconds=22))
+        self.assertEqual((snapshot['focus_status'], snapshot['focus_seconds']), ('absence', 5))
+        app.ended_at = start + timedelta(seconds=15)
+        away.ended_at = start + timedelta(seconds=22)
+        app.save(update_fields=['ended_at'])
+        away.save(update_fields=['ended_at'])
+        recovered = summary(session, now=start + timedelta(seconds=26))
+        self.assertEqual((recovered['focus_status'], recovered['focus_seconds']), ('focused', 9))
+
+    def test_manual_pause_ends_stale_open_distraction_at_its_boundary(self):
+        start = timezone.now() - timedelta(minutes=1)
+        session = StudySession.objects.create(owner=self.user, started_at=start, state='paused')
+        SessionPause.objects.create(session=session, started_at=start + timedelta(seconds=20))
+        BehaviorEvent.objects.create(id=uuid.uuid4(), session=session, kind='absence',
+                                     started_at=start + timedelta(seconds=10))
+        paused = summary(session, now=start + timedelta(seconds=25))
+        self.assertEqual((paused['focus_status'], paused['focus_seconds']), ('paused', 10))
+        session.pauses.update(ended_at=start + timedelta(seconds=30))
+        session.state = 'running'
+        resumed = summary(session, now=start + timedelta(seconds=35))
+        self.assertEqual((resumed['focus_status'], resumed['focus_seconds']), ('focused', 15))
 
     def test_open_event_stops_growing_at_session_end(self):
         start = timezone.now() - timedelta(seconds=100)
