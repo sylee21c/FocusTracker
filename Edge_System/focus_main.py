@@ -22,6 +22,13 @@ from focus_windows import foreground_application
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def parse_apps(value):
+    names = list(dict.fromkeys(name.strip().lower() for name in value.split(',') if name.strip()))
+    if not names or any(not name.endswith('.exe') or '/' in name or '\\' in name for name in names):
+        raise ValueError('Use executable basenames, for example notepad.exe,game.exe')
+    return names
+
+
 class NetworkWorker:
     def __init__(self, server, token, outbox, device_id):
         self.server, self.token = server, token
@@ -70,7 +77,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=int, default=0)
     parser.add_argument('--server', default='http://127.0.0.1:8003')
-    parser.add_argument('--apps', default='notepad.exe')
+    parser.add_argument('--apps')
+    parser.add_argument('--configure-apps', action='store_true')
     parser.add_argument('--region', type=float, nargs=4, default=[0, 0, 1, 1])
     parser.add_argument('--calibrate', action='store_true')
     parser.add_argument('--seconds', type=float, default=0)
@@ -79,9 +87,20 @@ def main():
     args = parser.parse_args()
     if not (0 <= args.region[0] < args.region[2] <= 1 and 0 <= args.region[1] < args.region[3] <= 1):
         parser.error('Region must be normalized x1 y1 x2 y2')
-    apps = [name.strip().lower() for name in args.apps.split(',') if name.strip()]
-    if not apps or any(not name.endswith('.exe') or '/' in name or '\\' in name for name in apps):
-        parser.error('Use executable basenames, for example notepad.exe,game.exe')
+    settings_file = ROOT / '.runtime/focus-apps.txt'
+    saved = settings_file.read_text(encoding='utf-8').strip() if settings_file.exists() else 'notepad.exe'
+    value = args.apps or saved
+    if args.configure_apps and args.apps is None:
+        value = input(f'Apps to track [{saved}]: ').strip() or saved
+    try:
+        apps = parse_apps(value)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.configure_apps:
+        settings_file.parent.mkdir(exist_ok=True)
+        settings_file.write_text(','.join(apps) + '\n', encoding='utf-8')
+        print('Saved tracked apps: ' + ', '.join(apps))
+        return
     credentials = ROOT / '.runtime/demo-credentials.json'
     private = json.loads(credentials.read_text(encoding='utf-8')) if credentials.exists() else {}
     token = os.getenv('FOCUS_TOKEN', '')

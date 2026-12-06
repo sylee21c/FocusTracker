@@ -1,8 +1,9 @@
 param(
     [string]$Server = 'http://127.0.0.1:8003',
-    [string]$Apps = 'notepad.exe',
+    [string]$Apps,
     [int]$Source = 0,
     [switch]$Calibrate,
+    [switch]$ConfigureApps,
     [double]$Seconds = 0
 )
 $ErrorActionPreference = 'Stop'
@@ -16,7 +17,9 @@ $env:YOLOv5_AUTOINSTALL = 'false'
 $env:YOLOV5_CONFIG_DIR = Join-Path $taskRoot '.runtime/yolo-config'
 $env:MPLCONFIGDIR = Join-Path $taskRoot '.runtime/matplotlib'
 $env:OMP_NUM_THREADS = '4'
-$taskOptions = @('--server', $Server, '--apps', $Apps, '--source', $Source, '--seconds', $Seconds)
+$taskOptions = @('--server', $Server, '--source', $Source, '--seconds', $Seconds)
+if ($Apps) { $taskOptions += @('--apps', $Apps) }
+if ($ConfigureApps) { $taskOptions += '--configure-apps' }
 if ($Calibrate) { $taskOptions += '--calibrate' }
 & $taskPython Edge_System/focus_main.py @taskOptions
 exit $LASTEXITCODE
