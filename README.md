@@ -18,7 +18,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-focus-server.ps1
 
 서버 확인 주소는 http://127.0.0.1:8003/api/focus/health/ 입니다. 로컬 계정 정보는 `.runtime/demo-credentials.json`에 있습니다.
 
-Android 앱은 `artifacts/FocusTracker-debug.apk`를 설치합니다. 에뮬레이터 서버 주소는 `http://10.0.2.2:8003`입니다. 실제 휴대폰은 같은 Wi-Fi에 연결하고 PC의 LAN 주소와 8003 포트를 입력합니다. 설정에서 같은 서버의 계정으로 로그인합니다.
+Android 앱은 `artifacts/FocusTracker-debug.apk`를 설치합니다. 에뮬레이터 서버 주소는 `http://10.0.2.2:8003`입니다. 실제 휴대폰에는 배포한 HTTPS 주소를 입력합니다. USB 디버깅으로 로컬 테스트를 할 때는 PC에서 `adb reverse tcp:8003 tcp:8003`을 실행한 뒤 앱에 `http://127.0.0.1:8003`을 입력합니다.
 
 PC 기록기는 별도 PowerShell에서 실행합니다. 웹캠을 책상 앞 의자와 상체가 보이도록 맞춥니다. 처음에는 `-Calibrate`로 공부 자리 영역을 드래그하고 Enter를 누릅니다. 설정은 다음 실행에도 유지됩니다.
 
@@ -68,6 +68,13 @@ Android 빌드는 `scripts/build-android.ps1`, 서버 ZIP은 `scripts/package_se
 | Windows 기록기 | `FOCUS_TOKEN` |
 | Android 빌드 | `ANDROID_HOME`, `JAVA_HOME` |
 
-실제 웹캠으로 자리 이탈과 복귀를 촬영하는 최종 시연, 실제 지정 게임의 전면 전환 시연, PythonAnywhere 기말 서버 배포는 추가 확인이 필요합니다.
+## 최종 시연 순서
 
-YOLOv5 원본 출처는 `Edge_System/UPSTREAM.json`에 기록했고 GPL-3.0 라이선스를 따릅니다.
+1. [PythonAnywhere 설정](docs/PYTHONANYWHERE.md)에 따라 기말 서버를 배포하고 앱과 PC 기록기에 같은 서버 주소와 계정을 설정합니다.
+2. Ch08 기본 검출과 기말 기능을 같은 웹캠 구도에서 비교합니다. Android에서 세션을 시작한 뒤 5초 이탈, 10초 이상 이탈과 복귀, 지정 앱 전면 전환, 휴식 후 재개를 확인합니다.
+3. PC 터미널, 클라우드 웹 상세, Android 사진 상세에 같은 `5625-` 기록 번호가 보이도록 촬영합니다. 화면에 주소, 경로, 계정, 시각 중 두 가지 이상을 남깁니다. 1~3분짜리 MP4를 PowerPoint 안에 넣습니다.
+4. 배포 주소와 별도 기말 GitHub 주소를 `url.txt` 및 보고서에 기입합니다.
+
+웹캠을 열 수 없어도 지정 앱 기록은 동작합니다. 카메라를 다시 연결한 경우 기록기를 재시작합니다.
+
+YOLOv5 원본 출처는 `Edge_System/UPSTREAM.json`에 기록했고 GPL-3.0 라이선스를 따릅니다. Git 첫 커밋에는 재사용한 공통평가 02 파일과 YOLOv5 원본 검출기를 담았습니다. 이후 이력은 실제 개발 변경을 제출용 폴더 구조로 옮긴 것이며 대응하는 개발 커밋을 각 커밋 본문에 적었습니다.

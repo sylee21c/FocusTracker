@@ -3,4 +3,4 @@
 *.sh text eol=lf
 *.ps1 text eol=crlf
 # Preserve the exact bytes of the original v7.0 script recorded in UPSTREAM.json.
-YOLOv5/baseline/detect.py -text
+Edge_System/baseline/detect.py -text

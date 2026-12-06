@@ -120,10 +120,13 @@ def main():
     if not device_path.exists():
         device_path.write_text(str(uuid.uuid4()), encoding='utf-8')
     device_id = device_path.read_text(encoding='utf-8')
-    detector = PersonDetector(ROOT / 'YOLOv5/yolov5s.pt')
     camera = cv2.VideoCapture(args.source)
     if not camera.isOpened():
-        raise RuntimeError('Camera unavailable. Close other camera apps and check the USB connection.')
+        if args.calibrate:
+            camera.release()
+            parser.error('Calibration requires a connected camera. Close other camera apps and check USB.')
+        print('FOCUS camera unavailable; foreground app recording remains active', flush=True)
+    detector = PersonDetector(Path(__file__).with_name('yolov5s.pt')) if camera.isOpened() else None
     network = NetworkWorker(args.server, token, outbox, device_id)
     region = args.region
     region_file = ROOT / '.runtime/focus-region.json'
@@ -134,7 +137,7 @@ def main():
     try:
         while not args.seconds or time.monotonic() - started < args.seconds:
             now = datetime.now(timezone.utc)
-            ok, frame = camera.read()
+            ok, frame = camera.read() if detector is not None else (False, None)
             fresh = time.monotonic() - network.updated <= 4
             tracker.set_session(network.session if fresh else None, now)
             present = None

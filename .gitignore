@@ -23,6 +23,7 @@ Edge_System/runs/
 Edge_System/.github/
 
 # Temporary webcam scenes are kept locally and excluded from future submissions.
+evidence/android-unit-tests/
 evidence/screenshots/03-yolo-baseline-webcam.png
 evidence/screenshots/07-android-sync.png
 evidence/screenshots/07-android-detected-photo.png
