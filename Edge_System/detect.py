@@ -46,6 +46,7 @@ from utils.general import (LOGGER, Profile, check_file, check_img_size, check_im
                            increment_path, non_max_suppression, print_args, scale_boxes, strip_optimizer, xyxy2xywh)
 from utils.plots import Annotator, colors, save_one_box
 from utils.torch_utils import select_device, smart_inference_mode
+from changedetection import ChangeDetection, PresenceFilter  # Ch08: appearance events -> Django
 
 
 @smart_inference_mode()
@@ -77,6 +78,9 @@ def run(
         half=False,  # use FP16 half-precision inference
         dnn=False,  # use OpenCV DNN for ONNX inference
         vid_stride=1,  # video frame-rate stride
+        edge_off=False,  # diagnostic inference without uploading; baseline is baseline/detect.py
+        max_frames=0,  # bounded integration checks; 0 keeps the normal live stream
+        stability_frames=3,  # suppress one-frame stream classification flicker
 ):
     source = str(source)
     save_img = not nosave and not source.endswith('.txt')  # save inference images
@@ -108,6 +112,8 @@ def run(
     else:
         dataset = LoadImages(source, img_size=imgsz, stride=stride, auto=pt, vid_stride=vid_stride)
     vid_path, vid_writer = [None] * bs, [None] * bs
+    cd = None if edge_off else ChangeDetection(names)
+    presence = PresenceFilter(len(names), stability_frames if webcam else 1)
 
     # Run inference
     model.warmup(imgsz=(1 if pt or model.triton else bs, 3, *imgsz))  # warmup
@@ -148,6 +154,7 @@ def run(
             gn = torch.tensor(im0.shape)[[1, 0, 1, 0]]  # normalization gain whwh
             imc = im0.copy() if save_crop else im0  # for save_crop
             annotator = Annotator(im0, line_width=line_thickness, example=str(names))
+            detected = [0] * len(names)  # Ch08: current presence of each class
             if len(det):
                 # Rescale boxes from img_size to im0 size
                 det[:, :4] = scale_boxes(im.shape[2:], det[:, :4], im0.shape).round()
@@ -159,6 +166,7 @@ def run(
 
                 # Write results
                 for *xyxy, conf, cls in reversed(det):
+                    detected[int(cls)] = 1  # Ch08: mark classes present in this frame
                     if save_txt:  # Write to file
                         xywh = (xyxy2xywh(torch.tensor(xyxy).view(1, 4)) / gn).view(-1).tolist()  # normalized xywh
                         line = (cls, *xywh, conf) if save_conf else (cls, *xywh)  # label format
@@ -174,6 +182,8 @@ def run(
 
             # Stream results
             im0 = annotator.result()
+            if cd is not None:
+                cd.add(names, presence.update(str(p), detected), save_dir, im0, stream_id=str(p))
             if view_img:
                 if platform.system() == 'Linux' and p not in windows:
                     windows.append(p)
@@ -203,6 +213,13 @@ def run(
 
         # Print time (inference-only)
         LOGGER.info(f"{s}{'' if len(det) else '(no detections), '}{dt[1].dt * 1E3:.1f}ms")
+        if max_frames > 0 and seen >= max_frames:
+            break
+
+    if cd is not None:
+        cd.close()  # Allow a short delivery window; unsent events stay in SQLite.
+    if view_img:
+        cv2.destroyAllWindows()
 
     # Print results
     t = tuple(x.t / seen * 1E3 for x in dt)  # speeds per image
@@ -243,6 +260,9 @@ def parse_opt():
     parser.add_argument('--half', action='store_true', help='use FP16 half-precision inference')
     parser.add_argument('--dnn', action='store_true', help='use OpenCV DNN for ONNX inference')
     parser.add_argument('--vid-stride', type=int, default=1, help='video frame-rate stride')
+    parser.add_argument('--edge-off', action='store_true', help='run inference only without creating upload events')
+    parser.add_argument('--max-frames', type=int, default=0, help='stop after N frames for integration checks; 0 is unlimited')
+    parser.add_argument('--stability-frames', type=int, default=3, help='consecutive webcam frames confirming class appearance or disappearance')
     opt = parser.parse_args()
     opt.imgsz *= 2 if len(opt.imgsz) == 1 else 1  # expand
     print_args(vars(opt))

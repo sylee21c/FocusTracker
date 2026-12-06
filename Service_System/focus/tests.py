@@ -1,0 +1,163 @@
+from datetime import timedelta
+import io
+import json
+from tempfile import TemporaryDirectory
+import uuid
+
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+from django.utils import timezone
+from PIL import Image
+from rest_framework.test import APITestCase
+
+from .models import BehaviorEvent, SessionPause, StudySession
+from .summary import summary
+
+
+class SessionApiTests(APITestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='focus-user', password='private-test-password')
+        self.other = get_user_model().objects.create_user(username='another-user', password='private-test-password')
+        self.client.force_authenticate(self.user)
+        self.media = TemporaryDirectory()
+        self.override = override_settings(MEDIA_ROOT=self.media.name)
+        self.override.enable()
+        self.addCleanup(self.override.disable)
+        self.addCleanup(self.media.cleanup)
+
+    def create(self):
+        data = {'command_id': str(uuid.uuid4())}
+        response = self.client.post('/api/focus/sessions/', data)
+        self.assertEqual(response.status_code, 201)
+        return response.json()
+
+    def command(self, session, action, command_id=None):
+        return self.client.post(f'/api/focus/sessions/{session["id"]}/transition/', {
+            'command_id': command_id or str(uuid.uuid4()), 'expected_revision': session['revision'], 'action': action})
+
+    def payload(self, **updates):
+        payload = {'id': str(uuid.uuid4()), 'kind': 'absence', 'started_at': timezone.now().isoformat()}
+        payload.update(updates)
+        return payload
+
+    def test_authentication_required(self):
+        self.client.force_authenticate(None)
+        self.assertIn(self.client.get('/api/focus/sessions/').status_code, (401, 403))
+
+    def test_start_retry_and_conflicting_command_id(self):
+        command = {'command_id': str(uuid.uuid4())}
+        first = self.client.post('/api/focus/sessions/', command)
+        again = self.client.post('/api/focus/sessions/', command)
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(first.json()['id'], again.json()['id'])
+        self.assertEqual(StudySession.objects.count(), 1)
+        self.assertEqual(self.client.post('/api/focus/sessions/', {**command, 'title': 'changed'}).status_code, 409)
+
+    def test_only_one_active_session(self):
+        self.create()
+        self.assertEqual(self.client.post('/api/focus/sessions/', {'command_id': str(uuid.uuid4())}).status_code, 409)
+
+    def test_pause_resume_stop_and_revision_conflict(self):
+        session = self.create()
+        pause = self.command(session, 'pause')
+        self.assertEqual(pause.json()['state'], 'paused')
+        self.assertEqual(self.command(session, 'stop').status_code, 409)
+        resume = self.command(pause.json(), 'resume')
+        self.assertEqual(resume.json()['state'], 'running')
+        stop = self.command(resume.json(), 'stop')
+        self.assertEqual(stop.json()['state'], 'ended')
+        self.assertIsNone(self.client.get('/api/focus/active/').json())
+        self.assertEqual(self.command(stop.json(), 'resume').status_code, 409)
+
+    def test_transition_retry_does_not_pause_twice(self):
+        session = self.create()
+        command_id = str(uuid.uuid4())
+        self.command(session, 'pause', command_id)
+        response = self.command(session, 'pause', command_id)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(SessionPause.objects.count(), 1)
+
+    def test_other_account_cannot_read_or_change(self):
+        session = self.create()
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get(f'/api/focus/sessions/{session["id"]}/').status_code, 404)
+        self.assertEqual(self.command(session, 'stop').status_code, 404)
+        self.assertEqual(self.client.post(f'/api/focus/sessions/{session["id"]}/events/', self.payload()).status_code, 404)
+        self.assertEqual(self.client.get('/api/focus/sessions/').json(), [])
+
+    def test_event_open_close_replay_and_conflicts(self):
+        session = self.create()
+        path = f'/api/focus/sessions/{session["id"]}/events/'
+        payload = self.payload()
+        self.assertEqual(self.client.post(path, payload).status_code, 201)
+        self.assertEqual(self.client.post(path, payload).status_code, 200)
+        closed = {**payload, 'ended_at': timezone.now().isoformat()}
+        self.assertEqual(self.client.post(path, closed).status_code, 200)
+        self.assertEqual(self.client.post(path, closed).status_code, 200)
+        self.assertEqual(self.client.post(path, {**closed, 'ended_at': (timezone.now() + timedelta(seconds=1)).isoformat()}).status_code, 409)
+        self.assertEqual(self.client.post(path, {**payload, 'kind': 'application', 'app_name': 'game.exe'}).status_code, 409)
+        self.assertEqual(BehaviorEvent.objects.count(), 1)
+
+    def test_events_before_start_or_in_future_rejected(self):
+        session = self.create()
+        path = f'/api/focus/sessions/{session["id"]}/events/'
+        self.assertEqual(self.client.post(path, self.payload(started_at=(timezone.now() - timedelta(days=1)).isoformat())).status_code, 400)
+        self.assertEqual(self.client.post(path, self.payload(started_at=(timezone.now() + timedelta(hours=1)).isoformat())).status_code, 400)
+
+    def test_invalid_event_shape_rejected(self):
+        session = self.create()
+        path = f'/api/focus/sessions/{session["id"]}/events/'
+        self.assertEqual(self.client.post(path, self.payload(kind='application')).status_code, 400)
+        self.assertEqual(self.client.post(path, self.payload(ended_at=(timezone.now() - timedelta(days=1)).isoformat())).status_code, 400)
+
+    def test_snapshot_multipart_and_hash_replay(self):
+        session = self.create()
+        path = f'/api/focus/sessions/{session["id"]}/events/'
+        output = io.BytesIO()
+        Image.new('RGB', (20, 20), 'white').save(output, 'JPEG')
+        payload = self.payload()
+        for status in (201, 200):
+            photo = SimpleUploadedFile('seat.jpg', output.getvalue(), content_type='image/jpeg')
+            response = self.client.post(path, {**payload, 'image': photo}, format='multipart')
+            self.assertEqual(response.status_code, status)
+            self.assertIn('/media/focus/', response.json()['image'])
+        self.assertEqual(BehaviorEvent.objects.count(), 1)
+
+    def test_device_lease_and_account_isolation(self):
+        payload = {'device_id': 'pc-a', 'camera_state': 'present', 'queue_pending': 0}
+        self.assertEqual(self.client.post('/api/focus/device/', payload).status_code, 200)
+        self.assertTrue(self.client.get('/api/focus/device/').json()['online'])
+        self.assertEqual(self.client.post('/api/focus/device/', {**payload, 'device_id': 'pc-b'}).status_code, 409)
+        self.client.force_authenticate(self.other)
+        self.assertFalse(self.client.get('/api/focus/device/').json()['online'])
+
+    def test_summary_clips_pauses_session_end_and_same_kind_overlap(self):
+        start = timezone.now() - timedelta(minutes=10)
+        session = StudySession.objects.create(owner=self.user, state='ended', started_at=start,
+                                              ended_at=start + timedelta(seconds=100))
+        SessionPause.objects.create(session=session, started_at=start + timedelta(seconds=20), ended_at=start + timedelta(seconds=40))
+        for left, right in [(10, 60), (50, 150)]:
+            BehaviorEvent.objects.create(id=uuid.uuid4(), session=session, kind='absence',
+                                        started_at=start + timedelta(seconds=left), ended_at=start + timedelta(seconds=right))
+        BehaviorEvent.objects.create(id=uuid.uuid4(), session=session, kind='application', app_name='game.exe',
+                                    started_at=start + timedelta(seconds=30), ended_at=start + timedelta(seconds=50))
+        result = summary(session)
+        self.assertEqual(result['elapsed_seconds'], 100)
+        self.assertEqual(result['pause_seconds'], 20)
+        self.assertEqual(result['absence']['seconds'], 70)
+        self.assertEqual(result['application']['seconds'], 10)
+
+    def test_open_event_stops_growing_at_session_end(self):
+        start = timezone.now() - timedelta(seconds=100)
+        session = StudySession.objects.create(owner=self.user, started_at=start, state='ended', ended_at=start + timedelta(seconds=30))
+        BehaviorEvent.objects.create(id=uuid.uuid4(), session=session, kind='absence', started_at=start + timedelta(seconds=10))
+        self.assertEqual(summary(session)['absence']['seconds'], 20)
+
+    def test_late_retry_of_pre_stop_event_accepted(self):
+        session = self.create()
+        payload = self.payload()
+        ended = self.command(session, 'stop')
+        self.assertEqual(ended.status_code, 200)
+        response = self.client.post(f'/api/focus/sessions/{session["id"]}/events/', payload)
+        self.assertEqual(response.status_code, 201)

@@ -1,0 +1,104 @@
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from focus_tracker import Outbox, Tracker
+
+
+class FocusTrackerTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.outbox = Outbox(self.temporary.name)
+        self.tracker = Tracker(self.outbox, ['game.exe'])
+        self.start = datetime.now(timezone.utc)
+        self.session = {'id': 'session-a', 'revision': 1, 'state': 'running', 'changed_at': self.start.isoformat()}
+        self.tracker.set_session(self.session, self.start)
+
+    def sample(self, seconds, present, app=''):
+        self.tracker.sample(self.start + timedelta(seconds=seconds), present, app, b'photo')
+
+    def messages(self):
+        with self.outbox.connect() as db:
+            return [json.loads(row[0]) for row in db.execute('SELECT payload FROM messages ORDER BY sequence')]
+
+    def test_short_absence_not_counted(self):
+        for second in range(6): self.sample(second, False)
+        self.sample(6, True)
+        self.assertEqual(self.outbox.count(), 0)
+
+    def test_confirmed_absence_has_one_snapshot_and_one_close(self):
+        for second in range(16): self.sample(second, False)
+        self.sample(16, True)
+        messages = self.messages()
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(messages[0]['id'], messages[1]['id'])
+        self.assertIsNone(messages[0]['ended_at'])
+        self.assertEqual(messages[1]['ended_at'], (self.start + timedelta(seconds=16)).isoformat())
+        self.assertEqual(len(list(Path(self.temporary.name).glob('*.jpg'))), 1)
+
+    def test_camera_failure_does_not_count_as_absence(self):
+        for second in range(20): self.sample(second, None)
+        self.assertEqual(self.outbox.count(), 0)
+
+    def test_foreground_app_change_closes_interval(self):
+        self.sample(0, True, 'game.exe')
+        self.sample(1, True, 'game.exe')
+        self.sample(2, True, 'word.exe')
+        self.assertEqual(len(self.messages()), 2)
+        self.assertEqual(self.messages()[1]['ended_at'], (self.start + timedelta(seconds=2)).isoformat())
+
+    def test_pause_suppresses_both_streams(self):
+        self.session.update(state='paused', revision=2)
+        self.tracker.set_session(self.session, self.start)
+        for second in range(20): self.sample(second, False, 'game.exe')
+        self.assertEqual(self.outbox.count(), 0)
+
+    def test_resume_restarts_absence_confirmation(self):
+        for second in range(8): self.sample(second, False)
+        paused = {**self.session, 'state': 'paused', 'revision': 2, 'changed_at': (self.start + timedelta(seconds=8)).isoformat()}
+        self.tracker.set_session(paused, self.start + timedelta(seconds=8))
+        self.sample(8, False)
+        resumed = {**self.session, 'revision': 3, 'changed_at': (self.start + timedelta(seconds=9)).isoformat()}
+        self.tracker.set_session(resumed, self.start + timedelta(seconds=9))
+        for second in range(9, 18): self.sample(second, False)
+        self.assertEqual(self.outbox.count(), 0)
+
+    def test_process_recovery_ends_at_last_sample(self):
+        self.sample(0, True, 'game.exe')
+        self.sample(1, True, 'game.exe')
+        Tracker(Outbox(self.temporary.name), ['game.exe'])
+        messages = self.messages()
+        self.assertEqual(messages[-1]['id'], messages[0]['id'])
+        self.assertEqual(messages[-1]['ended_at'], (self.start + timedelta(seconds=1)).isoformat())
+
+    def test_sampling_gap_is_not_recorded_as_observed_time(self):
+        self.sample(0, True, 'game.exe')
+        self.sample(1, True, 'game.exe')
+        self.sample(20, True, '')
+        self.assertEqual(self.messages()[-1]['ended_at'], (self.start + timedelta(seconds=1)).isoformat())
+
+    def test_recovery_immediately_after_open_keeps_valid_end(self):
+        self.sample(0, True, 'game.exe')
+        Tracker(Outbox(self.temporary.name), ['game.exe'])
+        messages = self.messages()
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(messages[-1]['ended_at'], messages[-1]['started_at'])
+
+    def test_rejected_message_is_retained_without_blocking_next(self):
+        self.sample(0, True, 'game.exe')
+        self.sample(1, True, '')
+        first = self.outbox.first()[0]
+        self.outbox.reject(first, 'HTTP 409')
+        self.assertNotEqual(self.outbox.first()[0], first)
+        self.assertEqual(self.outbox.count(), 2)
+        self.outbox.retry_rejected()
+        self.assertEqual(self.outbox.first()[0], first)
+
+
+if __name__ == '__main__':
+    unittest.main()
