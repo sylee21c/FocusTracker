@@ -51,6 +51,9 @@ class NetworkWorker:
             try:
                 client.heartbeat(self.device_id, self.camera, self.app, self.outbox.count())
                 session = client.get('/api/focus/active/')
+                if session is None and self.session and self.session['state'] != 'ended':
+                    previous = self.session['id']
+                    session = client.get(f'/api/focus/sessions/{previous}/')
                 self.session = session
                 self.updated = time.monotonic()
                 self.error = ''

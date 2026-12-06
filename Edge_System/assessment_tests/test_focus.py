@@ -99,6 +99,19 @@ class FocusTrackerTests(unittest.TestCase):
         self.outbox.retry_rejected()
         self.assertEqual(self.outbox.first()[0], first)
 
+    def test_pause_and_stop_close_at_server_transition(self):
+        for state, revision in [('paused', 2), ('ended', 4)]:
+            offset = revision * 10
+            self.tracker.set_session({**self.session, 'revision': revision - 1},
+                                     self.start + timedelta(seconds=offset))
+            self.sample(offset, True, 'game.exe')
+            boundary = self.start + timedelta(seconds=offset + 1)
+            self.tracker.set_session(
+                {**self.session, 'state': state, 'revision': revision, 'changed_at': boundary.isoformat()},
+                boundary + timedelta(seconds=1))
+            self.sample(offset + 2, True, 'game.exe')
+            self.assertEqual(self.messages()[-1]['ended_at'], boundary.isoformat())
+
 
 if __name__ == '__main__':
     unittest.main()

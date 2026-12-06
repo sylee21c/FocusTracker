@@ -145,7 +145,7 @@ class Tracker:
         if identity != self.last_identity:
             effective = datetime.fromisoformat(session['changed_at']) if session else now
             boundary = min(now, effective)
-            if self.last_sample:
+            if self.last_sample and (not session or (now - self.last_sample).total_seconds() > 3):
                 boundary = min(boundary, self.last_sample)
             self.suspend(boundary)
             self.last_identity = identity
@@ -161,7 +161,6 @@ class Tracker:
 
     def sample(self, when, present, application, photo=None):
         if not self.session or self.session['state'] != 'running':
-            self.suspend(when)
             return
         if self.last_sample and (when - self.last_sample).total_seconds() > 3:
             self.suspend(self.last_sample)
