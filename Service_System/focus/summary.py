@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 from django.utils import timezone
 
 
@@ -17,7 +19,35 @@ def seconds(intervals):
     return sum((end - start).total_seconds() for start, end in union_intervals(intervals))
 
 
-def summary(session, now=None):
+def timeline_ranges(start, end, spans):
+    """Produce chronological, non-overlapping ranges with display priority."""
+    if end <= start:
+        return []
+    changes = defaultdict(list, {start: [], end: []})
+    for index, (left, right, kind, event_id) in enumerate(spans):
+        changes[left].append((kind, index, event_id, True))
+        changes[right].append((kind, index, event_id, False))
+    active = {'pause': {}, 'absence': {}, 'application': {}}
+    result = []
+    previous = start
+    for stamp, updates in sorted(changes.items()):
+        if stamp > previous:
+            kind = next((name for name in active if active[name]), 'focus')
+            event_id = next(iter(active.get(kind, {}).values()), None)
+            if result and result[-1][2:] == (kind, event_id):
+                result[-1] = (result[-1][0], stamp, kind, event_id)
+            else:
+                result.append((previous, stamp, kind, event_id))
+        for kind, index, event_id, begins in updates:
+            if begins:
+                active[kind][index] = event_id
+            else:
+                active[kind].pop(index, None)
+        previous = stamp
+    return result
+
+
+def summary(session, now=None, *, include_timeline=False):
     end = session.ended_at or now or timezone.now()
     pauses = union_intervals([
         (max(p.started_at, session.started_at), min(p.ended_at or end, end))
@@ -25,6 +55,7 @@ def summary(session, now=None):
     totals = {}
     open_events = {}
     excluded = list(pauses)
+    spans = [(left, right, 'pause', None) for left, right in pauses] if include_timeline else None
     for kind in ('absence', 'application'):
         intervals = []
         count = 0
@@ -53,6 +84,8 @@ def summary(session, now=None):
             if pieces:
                 count += 1
                 intervals.extend(pieces)
+                if spans is not None:
+                    spans.extend((left, right, kind, str(event.id)) for left, right in pieces)
         totals[kind] = {'seconds': round(seconds(intervals), 1), 'count': count}
         excluded.extend(intervals)
     elapsed = max(0, (end - session.started_at).total_seconds())
@@ -64,7 +97,7 @@ def summary(session, now=None):
         focus_status = 'application'
     else:
         focus_status = 'focused'
-    return {
+    result = {
         'elapsed_seconds': round(elapsed, 1),
         'pause_seconds': round(seconds(pauses), 1),
         'focus_seconds': round(max(0, elapsed - seconds(excluded)), 1),
@@ -72,3 +105,9 @@ def summary(session, now=None):
         'focus_app': open_events['application'].app_name if focus_status == 'application' else '',
         **totals,
     }
+    if spans is not None:
+        result['timeline'] = [
+            {'start': left, 'end': right, 'kind': kind, 'event_id': event_id}
+            for left, right, kind, event_id in timeline_ranges(session.started_at, end, spans)
+        ]
+    return result

@@ -1,9 +1,10 @@
 import hashlib
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.http import FileResponse, Http404, JsonResponse
 from django.contrib.auth.decorators import login_required
@@ -15,13 +16,15 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.permissions import AllowAny
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
+from rest_framework.fields import IntegerField
 
 from .models import BehaviorEvent, EdgeDevice, SessionCommand, SessionPause, StudySession
 from .serializers import EventInput, EventSerializer, SessionSerializer
+from .summary import summary
 
 
-def session_data(session, request):
-    return SessionSerializer(session, context={'request': request}).data
+def session_data(session, request, *, timeline=False):
+    return SessionSerializer(session, context={'request': request, 'timeline': timeline}).data
 
 
 def owned_sessions(request):
@@ -88,6 +91,34 @@ def sessions(request):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+def week(request):
+    now = timezone.now()
+    today = timezone.localdate(now)
+    days = [today - timedelta(days=i) for i in range(6, -1, -1)]
+    limits = [timezone.make_aware(datetime.combine(day, time.min)) for day in [*days, today + timedelta(days=1)]]
+    rows = [{'date': day.isoformat(), 'focus_seconds': 0.0, 'sessions': []} for day in days]
+    window = owned_sessions(request).filter(started_at__lt=limits[-1]).filter(
+        Q(ended_at__isnull=True) | Q(ended_at__gt=limits[0]))
+    for session in window:
+        end = session.ended_at or now
+        snapshot = summary(session, now=now, include_timeline=True)
+        focused = [segment for segment in snapshot['timeline'] if segment['kind'] == 'focus']
+        item = {'id': str(session.pk), 'title': session.title, 'state': session.state,
+                'started_at': session.started_at}
+        for row, left, right in zip(rows, limits, limits[1:]):
+            if session.started_at >= right or end <= left:
+                continue
+            credited = sum(max(0, (min(right, segment['end']) - max(left, segment['start'])).total_seconds())
+                           for segment in focused)
+            row['focus_seconds'] += credited
+            row['sessions'].append({**item, 'focus_seconds': round(credited, 1)})
+    for row in rows:
+        row['focus_seconds'] = round(row['focus_seconds'], 1)
+    return Response({'days': rows})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
 def active(request):
     session = owned_sessions(request).filter(state__in=['running', 'paused']).first()
     if session is None:
@@ -98,7 +129,7 @@ def active(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def detail(request, session_id):
-    return Response(session_data(get_object_or_404(owned_sessions(request), pk=session_id), request))
+    return Response(session_data(get_object_or_404(owned_sessions(request), pk=session_id), request, timeline=True))
 
 
 @api_view(['POST'])
@@ -119,19 +150,25 @@ def command(request, session_id, action):
     title = str(request.data.get('title', '공부 세션')).strip()
     if not title or len(title) > 100:
         return Response({'detail': '제목은 1~100자로 입력하세요.'}, status=400)
-    fingerprint = hashlib.sha256(json.dumps([str(session_id), action, title, revision]).encode()).hexdigest()
+    goal = IntegerField(min_value=1, max_value=480, allow_null=True).run_validation(
+        request.data.get('goal_minutes')) if action == 'start' else None
+    command_values = [str(session_id), action, title, revision]
+    if goal is not None:
+        command_values.append(goal)
+    fingerprint = hashlib.sha256(json.dumps(command_values).encode()).hexdigest()
     try:
         with transaction.atomic():
             old = SessionCommand.objects.filter(owner=request.user, command_id=command_id).first()
             if old:
                 if old.fingerprint != fingerprint:
                     return Response({'detail': '다른 내용에 같은 명령 ID를 사용할 수 없습니다.'}, status=409)
-                return Response(session_data(StudySession.objects.get(pk=old.session_id), request))
+                return Response(session_data(StudySession.objects.get(pk=old.session_id), request, timeline=True))
             now = timezone.now()
             if action == 'start':
                 if StudySession.objects.filter(owner=request.user, state__in=['running', 'paused']).exists():
                     return Response({'detail': '진행 중인 세션을 먼저 종료하세요.'}, status=409)
-                session = StudySession.objects.create(owner=request.user, title=title, started_at=now, changed_at=now)
+                session = StudySession.objects.create(owner=request.user, title=title, goal_minutes=goal,
+                                                      started_at=now, changed_at=now)
             else:
                 session = get_object_or_404(StudySession.objects.select_for_update(), owner=request.user, pk=session_id)
                 if session.revision != revision:
@@ -157,7 +194,7 @@ def command(request, session_id, action):
                                           fingerprint=fingerprint, session=session)
     except IntegrityError:
         return Response({'detail': '동시에 상태가 변경되었습니다. 새로고침 후 다시 시도하세요.'}, status=409)
-    return Response(session_data(session, request), status=201 if action == 'start' else 200)
+    return Response(session_data(session, request, timeline=True), status=201 if action == 'start' else 200)
 
 
 @api_view(['POST'])

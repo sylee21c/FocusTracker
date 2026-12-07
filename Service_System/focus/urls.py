@@ -6,6 +6,7 @@ urlpatterns = [
     path('event-images/<uuid:event_id>/', views.event_image, name='focus-event-image'),
     path('health/', views.health),
     path('sessions/', views.sessions),
+    path('week/', views.week),
     path('active/', views.active),
     path('device/', views.device),
     path('sessions/<uuid:session_id>/', views.detail),

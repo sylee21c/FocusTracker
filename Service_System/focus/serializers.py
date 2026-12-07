@@ -29,10 +29,10 @@ class SessionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = StudySession
-        fields = ['id', 'title', 'state', 'revision', 'started_at', 'changed_at', 'ended_at', 'summary', 'events']
+        fields = ['id', 'title', 'goal_minutes', 'state', 'revision', 'started_at', 'changed_at', 'ended_at', 'summary', 'events']
 
     def get_summary(self, obj):
-        return summary(obj)
+        return summary(obj, include_timeline=self.context.get('timeline', False) and obj.state == 'ended')
 
 
 class EventInput(serializers.Serializer):

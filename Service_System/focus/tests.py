@@ -1,7 +1,8 @@
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 import io
 import json
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import uuid
 
 from django.contrib.auth import get_user_model
@@ -57,6 +58,16 @@ class SessionApiTests(APITestCase):
     def test_only_one_active_session(self):
         self.create()
         self.assertEqual(self.client.post('/api/focus/sessions/', {'command_id': str(uuid.uuid4())}).status_code, 409)
+
+    def test_goal_validates_persists_and_is_part_of_command_replay(self):
+        command = {'command_id': str(uuid.uuid4()), 'goal_minutes': 50}
+        self.assertEqual(self.client.post('/api/focus/sessions/', {**command, 'goal_minutes': 481}).status_code, 400)
+        result = self.client.post('/api/focus/sessions/', command)
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(result.json()['goal_minutes'], 50)
+        self.assertEqual(self.client.post('/api/focus/sessions/', command).status_code, 200)
+        self.assertEqual(self.client.post('/api/focus/sessions/', {**command, 'goal_minutes': 25}).status_code, 409)
+        self.assertEqual(self.client.get('/api/focus/active/').json()['goal_minutes'], 50)
 
     def test_pause_resume_stop_and_revision_conflict(self):
         session = self.create()
@@ -203,6 +214,41 @@ class SessionApiTests(APITestCase):
         session = StudySession.objects.create(owner=self.user, started_at=start, state='ended', ended_at=start + timedelta(seconds=30))
         BehaviorEvent.objects.create(id=uuid.uuid4(), session=session, kind='absence', started_at=start + timedelta(seconds=10))
         self.assertEqual(summary(session)['absence']['seconds'], 20)
+
+    def test_completed_timeline_is_ordered_with_clickable_event_ids(self):
+        start = timezone.now() - timedelta(minutes=1)
+        session = StudySession.objects.create(owner=self.user, state='ended', started_at=start,
+                                              ended_at=start + timedelta(seconds=40))
+        def at(seconds):
+            return start + timedelta(seconds=seconds)
+
+        SessionPause.objects.create(session=session, started_at=at(20), ended_at=at(30))
+        app = BehaviorEvent.objects.create(id=uuid.uuid4(), session=session, kind='application', app_name='game.exe',
+                                           started_at=at(5), ended_at=at(25))
+        away = BehaviorEvent.objects.create(id=uuid.uuid4(), session=session, kind='absence',
+                                            started_at=at(10), ended_at=at(35))
+        rows = summary(session, include_timeline=True)['timeline']
+        self.assertEqual([(r['kind'], r['event_id'], (r['end'] - r['start']).total_seconds()) for r in rows],
+                         [('focus', None, 5), ('application', str(app.id), 5),
+                          ('absence', str(away.id), 10), ('pause', None, 10),
+                          ('absence', str(away.id), 5), ('focus', None, 5)])
+        detail = self.client.get(f'/api/focus/sessions/{session.id}/').json()
+        self.assertEqual(detail['summary']['timeline'][2]['event_id'], str(away.id))
+
+    def test_week_splits_focus_across_local_midnight_and_is_account_scoped(self):
+        midnight = timezone.make_aware(datetime.combine(timezone.localdate(), time.min))
+        session = StudySession.objects.create(owner=self.user, state='ended', started_at=midnight - timedelta(seconds=60),
+                                              ended_at=midnight + timedelta(seconds=60))
+        SessionPause.objects.create(session=session, started_at=midnight - timedelta(seconds=10),
+                                    ended_at=midnight + timedelta(seconds=20))
+        StudySession.objects.create(owner=self.other, state='ended', started_at=midnight,
+                                    ended_at=midnight + timedelta(seconds=500))
+        with patch('focus.views.timezone.now', return_value=midnight + timedelta(hours=1)):
+            rows = self.client.get('/api/focus/week/').json()['days']
+        self.assertEqual(len(rows), 7)
+        self.assertEqual([row['focus_seconds'] for row in rows], [0, 0, 0, 0, 0, 50, 40])
+        self.assertEqual([row['sessions'][0]['id'] for row in rows[-2:]], [str(session.id)] * 2)
+        self.assertTrue(all(len(row['sessions']) == 1 for row in rows[-2:]))
 
     def test_late_retry_of_pre_stop_event_accepted(self):
         session = self.create()

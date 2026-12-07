@@ -14,10 +14,13 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -27,11 +30,14 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -48,6 +54,7 @@ public class FocusActivity extends Activity {
     private static final int TIMER_PANEL = 0xff24223d;
     private static final int TIMER_MUTED = 0xffd4cfec;
     private static final int WARNING = 0xff91472c;
+    private static final ZoneId STUDY_ZONE = ZoneId.of("Asia/Seoul");
     private static final int AWAY_PANEL = 0xff6a2939;
     private static final int DISTRACTION_PANEL = 0xff613c24;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -64,8 +71,15 @@ public class FocusActivity extends Activity {
     private JSONObject session;
     private JSONObject device = new JSONObject();
     private JSONArray history = new JSONArray();
+    private JSONArray week = new JSONArray();
+    private String selectedDay = "";
+    private int goalMinutes;
+    private boolean historyRequested;
     private TextView timer;
     private TextView connectionStatus;
+    private TextView connectionTip;
+    private TextView goalCaption;
+    private ProgressBar goalProgress;
     private TextView absenceValue;
     private TextView applicationValue;
     private TextView pauseValue;
@@ -96,9 +110,11 @@ public class FocusActivity extends Activity {
         base = preferences.getString("server", ServerAddress.DEFAULT);
         vault = new TokenVault(preferences);
         token = vault.load(base);
+        goalMinutes = preferences.getInt("goal_minutes|" + base, 25);
         if (state != null) {
             selectedId = state.getString("selected", "");
             recordsVisible = state.getBoolean("records");
+            selectedDay = state.getString("selectedDay", "");
         }
         render();
     }
@@ -121,6 +137,7 @@ public class FocusActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("selected", selectedId);
         state.putBoolean("records", recordsVisible);
+        state.putString("selectedDay", selectedDay);
         super.onSaveInstanceState(state);
     }
 
@@ -201,6 +218,9 @@ public class FocusActivity extends Activity {
         int scrollPosition = scroll == null ? 0 : scroll.getScrollY();
         timer = null;
         connectionStatus = null;
+        connectionTip = null;
+        goalProgress = null;
+        goalCaption = null;
         absenceValue = null;
         applicationValue = null;
         pauseValue = null;
@@ -274,6 +294,8 @@ public class FocusActivity extends Activity {
         List<Object> state = new ArrayList<>(Arrays.asList(
                 base, token.isEmpty(), selectedId, recordsVisible, errorMessage, hasPendingCommand, busy));
         if (recordsVisible) {
+            state.add(week.toString());
+            state.add(selectedDay);
             for (int i = 0; i < history.length(); i++) {
                 JSONObject item = history.optJSONObject(i);
                 if (item == null) continue;
@@ -286,6 +308,9 @@ public class FocusActivity extends Activity {
                     session.optString("state"), session.optString("ended_at"),
                     session.optJSONObject("summary") != null, focusStatus(),
                     events == null ? "" : events.toString()));
+        } else {
+            state.add(goalMinutes);
+            state.add(LocalDate.now(STUDY_ZONE));
         }
         return state;
     }
@@ -293,6 +318,7 @@ public class FocusActivity extends Activity {
     private void updateLiveViews() {
         updateTimer();
         setTextIfChanged(connectionStatus, connectionLabel());
+        updateConnectionTip();
         JSONObject totals = session == null ? null : session.optJSONObject("summary");
         if (totals == null || pauseValue == null) return;
         setTextIfChanged(absenceValue, metricValue(totals.optJSONObject("absence")));
@@ -346,7 +372,7 @@ public class FocusActivity extends Activity {
         stack(card, title, 0);
 
         TextView status = text(session == null
-                ? new SimpleDateFormat("M월 d일 EEEE", Locale.KOREAN).format(new Date())
+                ? formatTime("M월 d일 EEEE", System.currentTimeMillis())
                 : ended ? "공부 완료" : paused ? "휴식 중" : away ? "자리 비움 감지"
                 : distracted ? "지정 앱 사용 중" : "공부 중", 14, away || distracted);
         status.setTextColor(TIMER_MUTED);
@@ -367,13 +393,17 @@ public class FocusActivity extends Activity {
         timer.setTextColor(PAPER);
         timer.setGravity(Gravity.CENTER);
         stack(card, timer, 18);
-        TextView caption = text(away || distracted ? "공부 시간 집계 중지" : "공부 시간", 13, false);
+        TextView caption = text(away || distracted ? "공부 시간 집계 중지" : ended ? "실제 공부 시간" : "공부 시간", 13, false);
         caption.setTextColor(TIMER_MUTED);
         caption.setGravity(Gravity.CENTER);
         stack(card, caption, 0);
+        if (session != null && session.optInt("goal_minutes") > 0) {
+            renderGoalProgress(card, session.optInt("goal_minutes"));
+        }
         updateTimer();
 
         if (session == null && !reviewing) {
+            renderGoalChoice(card);
             Button start = actionButton("공부 시작", PAPER, ACCENT, () -> sendCommand("start"));
             start.setEnabled(commandsAllowed && !busy);
             stack(card, start, 22);
@@ -393,17 +423,103 @@ public class FocusActivity extends Activity {
         }
         stack(content, card, 12);
 
+        if (!ended) renderConnection();
         if (session != null) {
-            renderSummary(session.optJSONObject("summary"));
+            JSONObject totals = session.optJSONObject("summary");
+            if (ended && totals != null) renderSessionTrack(totals.optJSONArray("timeline"));
+            renderSummary(totals);
             renderTimeline(ended);
         }
-        connectionStatus = text(connectionLabel(), 13, false);
-        connectionStatus.setTextColor(MUTED);
-        stack(content, connectionStatus, 20);
         TextView server = text(base, 12, false);
         server.setTextColor(MUTED);
-        stack(content, server, 4);
+        stack(content, server, 15);
         stack(content, actionButton("새로고침", ACCENT, PAPER, () -> refresh(true)), 10);
+    }
+
+    private void renderGoalChoice(LinearLayout card) {
+        TextView label = text("목표 " + goalMinutes + "분", 13, true);
+        label.setTextColor(TIMER_MUTED);
+        stack(card, label, 16);
+        LinearLayout options = new LinearLayout(this);
+        split(options, goalChoice("25분", 25, () -> chooseGoal(25)), 0);
+        split(options, goalChoice("50분", 50, () -> chooseGoal(50)), 6);
+        split(options, goalChoice("직접 입력", goalMinutes == 25 || goalMinutes == 50 ? -1 : goalMinutes,
+                this::customGoal), 6);
+        stack(card, options, 5);
+    }
+
+    private Button goalChoice(String label, int value, Runnable action) {
+        Button choice = actionButton(label, PAPER, goalMinutes == value ? ACCENT : 0xff3a3754, action);
+        choice.setPadding(dp(4), dp(6), dp(4), dp(6));
+        choice.setSelected(goalMinutes == value);
+        return choice;
+    }
+
+    private void chooseGoal(int minutes) {
+        goalMinutes = minutes;
+        preferences.edit().putInt("goal_minutes|" + base, minutes).apply();
+        render();
+    }
+
+    private void customGoal() {
+        EditText minutes = new EditText(this);
+        minutes.setInputType(InputType.TYPE_CLASS_NUMBER);
+        minutes.setSingleLine();
+        minutes.setText(Integer.toString(goalMinutes));
+        minutes.selectAll();
+        LinearLayout form = column();
+        form.setPadding(dp(22), dp(12), dp(22), 0);
+        stack(form, text("공부 목표를 1~480분으로 정해 주세요.", 14, false), 0);
+        stack(form, minutes, 7);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("목표 시간")
+                .setView(form).setNegativeButton("취소", null).setPositiveButton("저장", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                int target = Integer.parseInt(minutes.getText().toString());
+                if (target < 1 || target > 480) throw new NumberFormatException();
+                chooseGoal(target);
+                dialog.dismiss();
+            } catch (NumberFormatException error) {
+                minutes.setError("1~480 사이의 분을 입력해 주세요.");
+            }
+        }));
+        dialog.show();
+    }
+
+    private void renderGoalProgress(LinearLayout card, int goal) {
+        goalCaption = text("", 13, true);
+        goalCaption.setTextColor(TIMER_MUTED);
+        stack(card, goalCaption, 16);
+        goalProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        goalProgress.setMax(goal * 60);
+        goalProgress.setProgressTintList(ColorStateList.valueOf(0xffb5a9ff));
+        goalProgress.setProgressBackgroundTintList(ColorStateList.valueOf(0xff52486c));
+        goalProgress.setContentDescription("목표 시간 진행률");
+        stack(card, goalProgress, 3);
+    }
+
+    private void renderConnection() {
+        LinearLayout readiness = column();
+        readiness.setPadding(dp(14), dp(11), dp(14), dp(11));
+        readiness.setBackground(surface(PAPER, 14, LINE));
+        connectionStatus = text(connectionLabel(), 13, true);
+        stack(readiness, connectionStatus, 0);
+        connectionTip = text("", 13, false);
+        connectionTip.setTextColor(MUTED);
+        stack(readiness, connectionTip, 4);
+        updateConnectionTip();
+        stack(content, readiness, 13);
+    }
+
+    private void updateConnectionTip() {
+        if (connectionTip == null) return;
+        String hint = "";
+        if (!device.optBoolean("online")) hint = "PC에서 FocusTracker 기록기를 켜 주세요.";
+        else if ("absent".equals(device.optString("camera_state"))) hint = "앉은 자세에서 상체가 웹캠에 보이도록 맞춰 주세요.";
+        else if ("error".equals(device.optString("camera_state"))) hint = "USB 웹캠을 연결한 뒤 PC 기록기를 다시 켜 주세요.";
+        else if (!"present".equals(device.optString("camera_state"))) hint = "PC 기록기의 카메라가 준비되면 자리 감지가 시작돼요.";
+        connectionTip.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE);
+        setTextIfChanged(connectionTip, hint);
     }
 
     private String connectionLabel() {
@@ -420,6 +536,75 @@ public class FocusActivity extends Activity {
         return "PC 연결됨   /   " + status + (queued > 0 ? "   /   전송 대기 " + queued + "건" : "");
     }
 
+    private void renderSessionTrack(JSONArray segments) {
+        if (segments == null || segments.length() == 0) return;
+        stack(content, text("세션 타임라인", 18, true), 20);
+        LinearLayout chart = column();
+        chart.setPadding(dp(12), dp(12), dp(12), dp(12));
+        chart.setBackground(surface(PAPER, 14, LINE));
+        LinearLayout track = new LinearLayout(this);
+        stack(chart, track, 0);
+        for (int i = 0; i < segments.length(); i++) {
+            JSONObject item = segments.optJSONObject(i);
+            if (item == null) continue;
+            long start = timestamp(item.optString("start"));
+            long end = timestamp(item.optString("end"));
+            if (end <= start) continue;
+            String kind = item.optString("kind");
+            View strip = new View(this);
+            strip.setBackgroundColor(segmentColor(kind));
+            strip.setContentDescription(segmentLabel(kind) + " " + clock(item.optString("start")) + " ~ " + clock(item.optString("end")));
+            strip.setOnClickListener(v -> showSegment(item));
+            track.addView(strip, new LinearLayout.LayoutParams(0, dp(22), (end - start) / 1000f));
+        }
+        LinearLayout legend = new LinearLayout(this);
+        for (String kind : new String[]{"focus", "pause", "absence", "application"}) {
+            TextView key = text(segmentLabel(kind), 12, true);
+            key.setGravity(Gravity.CENTER);
+            key.setTextColor(segmentColor(kind));
+            split(legend, key, 0);
+        }
+        stack(chart, legend, 9);
+        stack(content, chart, 8);
+    }
+
+    private int segmentColor(String kind) {
+        switch (kind) {
+            case "pause": return 0xff62748a;
+            case "absence": return 0xffa73850;
+            case "application": return 0xff9b5b19;
+            default: return ACCENT;
+        }
+    }
+
+    private String segmentLabel(String kind) {
+        switch (kind) {
+            case "pause": return "휴식";
+            case "absence": return "자리 비움";
+            case "application": return "지정 앱";
+            default: return "공부";
+        }
+    }
+
+    private void showSegment(JSONObject segment) {
+        String id = segment.optString("event_id");
+        JSONArray events = session == null ? null : session.optJSONArray("events");
+        if (!id.isEmpty() && events != null) {
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject event = events.optJSONObject(i);
+                if (event != null && id.equals(event.optString("id"))) {
+                    eventDetails(event);
+                    return;
+                }
+            }
+        }
+        long total = timestamp(segment.optString("end")) - timestamp(segment.optString("start"));
+        new AlertDialog.Builder(this).setTitle(segmentLabel(segment.optString("kind")))
+                .setMessage(clock(segment.optString("start")) + " ~ " + clock(segment.optString("end"))
+                        + "\n" + duration(total / 1000.0))
+                .setPositiveButton("닫기", null).show();
+    }
+
     private void renderSummary(JSONObject totals) {
         if (totals == null) return;
         stack(content, text("세션 요약", 18, true), 23);
@@ -429,6 +614,9 @@ public class FocusActivity extends Activity {
         absenceValue = metric(metrics, "자리 비움", metricValue(totals.optJSONObject("absence")));
         applicationValue = metric(metrics, "지정 앱", metricValue(totals.optJSONObject("application")));
         pauseValue = metric(metrics, "휴식 시간", duration(totals.optDouble("pause_seconds")));
+        if ("ended".equals(session.optString("state"))) {
+            metric(metrics, "전체 세션 시간", duration(totals.optDouble("elapsed_seconds")));
+        }
         stack(content, metrics, 8);
     }
 
@@ -479,23 +667,34 @@ public class FocusActivity extends Activity {
     }
 
     private void renderHistory() {
-        stack(content, text("지난 세션", 23, true), 2);
+        if (week.length() > 0) renderWeek();
+        stack(content, text(selectedDay.isEmpty() ? "지난 세션" : selectedDay.substring(5).replace('-', '/') + " 세션",
+                20, true), week.length() > 0 ? 20 : 2);
         LinearLayout links = new LinearLayout(this);
         split(links, button("자리 비움 사진", () -> photoGallery(1)), 0);
         split(links, button("게시판 사진", () -> blogPhotos(1)), 8);
-        stack(content, links, 13);
-        if (history.length() == 0) {
+        stack(content, links, 11);
+        JSONArray displayed = history;
+        if (!selectedDay.isEmpty()) {
+            JSONObject day = weekDay(selectedDay);
+            displayed = day == null ? new JSONArray() : day.optJSONArray("sessions");
+            stack(content, actionButton("전체 기록 보기", ACCENT, PAPER, () -> selectDay("")), 8);
+        }
+        if (displayed == null || displayed.length() == 0) {
             TextView empty = text("저장된 세션이 없어요.", 15, false);
             empty.setTextColor(MUTED);
-            stack(content, empty, 20);
+            stack(content, empty, 16);
         }
-        for (int i = 0; i < history.length(); i++) {
-            JSONObject past = history.optJSONObject(i);
+        if (displayed != null) for (int i = 0; i < displayed.length(); i++) {
+            JSONObject past = displayed.optJSONObject(i);
             if (past == null) continue;
             String id = past.optString("id");
             String state = past.optString("state");
+            JSONObject totals = past.optJSONObject("summary");
+            double seconds = past.optDouble("focus_seconds", totals == null ? -1 : totals.optDouble("focus_seconds", -1));
             String label = past.optString("title", "공부 세션") + "  /  "
-                    + ("ended".equals(state) ? "완료" : "진행 중") + "\n" + date(past.optString("started_at"));
+                    + ("ended".equals(state) ? "완료" : "진행 중") + "\n" + date(past.optString("started_at"))
+                    + (seconds < 0 ? "" : "  /  " + studyLength(seconds));
             stack(content, recordButton(label, () -> {
                 selectedId = id;
                 session = null;
@@ -503,9 +702,80 @@ public class FocusActivity extends Activity {
                 scroll.scrollTo(0, 0);
                 render();
                 refresh(false);
-            }), i == 0 ? 16 : 8);
+            }), i == 0 ? 14 : 8);
         }
         stack(content, actionButton("새로고침", ACCENT, PAPER, () -> refresh(true)), 13);
+    }
+
+    private void renderWeek() {
+        JSONObject today = week.optJSONObject(week.length() - 1);
+        if (today == null) return;
+        LinearLayout panel = column();
+        panel.setPadding(dp(13), dp(13), dp(13), dp(13));
+        panel.setBackground(surface(PAPER, 16, LINE));
+        TextView heading = text("오늘 공부", 14, false);
+        heading.setTextColor(MUTED);
+        stack(panel, heading, 0);
+        stack(panel, text(studyLength(today.optDouble("focus_seconds")), 29, true), 2);
+        stack(panel, text("최근 7일", 14, true), 13);
+        double peak = 1;
+        for (int i = 0; i < week.length(); i++) {
+            JSONObject day = week.optJSONObject(i);
+            if (day != null) peak = Math.max(peak, day.optDouble("focus_seconds", 0));
+        }
+        LinearLayout bars = new LinearLayout(this);
+        for (int i = 0; i < week.length(); i++) {
+            JSONObject day = week.optJSONObject(i);
+            if (day == null) continue;
+            String value = day.optString("date");
+            if (value.length() != 10) continue;
+            double seconds = day.optDouble("focus_seconds", 0);
+            LinearLayout bar = column();
+            bar.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+            bar.setPadding(dp(2), dp(5), dp(2), dp(4));
+            boolean selected = value.equals(selectedDay);
+            bar.setBackground(surface(selected ? LAVENDER : PAPER, 8, 0));
+            bar.setContentDescription(value + " 공부 " + studyLength(seconds));
+            bar.setSelected(selected);
+            bar.setOnClickListener(w -> selectDay(value));
+            View fill = new View(this);
+            fill.setBackground(surface(seconds == 0 ? LINE : ACCENT, 4, 0));
+            bar.addView(fill, new LinearLayout.LayoutParams(dp(14),
+                    dp(seconds == 0 ? 3 : Math.max(5, (int)(seconds / peak * 46)))));
+            TextView label = text(value.substring(5).replace('-', '/'), 10, selected);
+            label.setGravity(Gravity.CENTER);
+            stack(bar, label, 5);
+            bars.addView(bar, new LinearLayout.LayoutParams(0, dp(78), 1));
+        }
+        stack(panel, bars, 4);
+        JSONObject selected = weekDay(selectedDay);
+        if (selected != null) {
+            TextView total = text(selectedDay.substring(5).replace('-', '/') + " 공부 "
+                    + studyLength(selected.optDouble("focus_seconds")), 13, true);
+            total.setTextColor(ACCENT);
+            stack(panel, total, 6);
+        }
+        stack(content, panel, 0);
+    }
+
+    private JSONObject weekDay(String day) {
+        for (int i = 0; i < week.length(); i++) {
+            JSONObject item = week.optJSONObject(i);
+            if (item != null && day.equals(item.optString("date"))) return item;
+        }
+        return null;
+    }
+
+    private void selectDay(String day) {
+        selectedDay = day;
+        render();
+    }
+
+    private static String studyLength(double seconds) {
+        long total = (long)Math.max(0, seconds);
+        if (total < 60) return total + "초";
+        long minutes = total / 60;
+        return minutes < 60 ? minutes + "분" : minutes / 60 + "시간 " + minutes % 60 + "분";
     }
 
     private static long timestamp(String value) {
@@ -515,11 +785,18 @@ public class FocusActivity extends Activity {
 
     private String clock(String value) {
         long millis = timestamp(value);
-        return millis == 0 ? "" : new SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(new Date(millis));
+        return millis == 0 ? "" : formatTime("HH:mm:ss", millis);
     }
 
     private String date(String value) {
-        return new SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(new Date(timestamp(value)));
+        long millis = timestamp(value);
+        return millis == 0 ? "" : formatTime("MM/dd HH:mm", millis);
+    }
+
+    private static String formatTime(String pattern, long millis) {
+        SimpleDateFormat formatter = new SimpleDateFormat(pattern, Locale.KOREA);
+        formatter.setTimeZone(TimeZone.getTimeZone(STUDY_ZONE));
+        return formatter.format(new Date(millis));
     }
 
     private static String duration(double seconds) {
@@ -544,15 +821,36 @@ public class FocusActivity extends Activity {
             seconds += Math.max(0, SystemClock.elapsedRealtime() - sessionReceivedAt) / 1000.0;
         }
         setTextIfChanged(timer, duration(seconds));
+        if (goalProgress != null) {
+            int goal = goalProgress.getMax();
+            int completed = (int)Math.max(0, Math.min(goal, seconds));
+            if (goalProgress.getProgress() != completed) goalProgress.setProgress(completed);
+            boolean achieved = totals.optDouble("focus_seconds") >= goal;
+            setTextIfChanged(goalCaption, achieved ? "목표 달성  /  " + goal / 60 + "분"
+                    : "목표 " + goal / 60 + "분  /  " + completed * 100 / goal + "%");
+        }
     }
 
     private void updateSession(JSONObject next) {
         session = next;
         sessionReceivedAt = SystemClock.elapsedRealtime();
+        if (session == null || !"focused".equals(focusStatus()) || !visible) return;
+        int goal = session.optInt("goal_minutes");
+        if (goal <= 0 || "absent".equals(device.optString("camera_state"))) return;
+        JSONObject totals = session.optJSONObject("summary");
+        String key = "goal_reached|" + session.optString("id");
+        if (totals.optDouble("focus_seconds") >= goal * 60 && !preferences.getBoolean(key, false)) {
+            preferences.edit().putBoolean(key, true).apply();
+            getWindow().getDecorView().performHapticFeedback(android.os.Build.VERSION.SDK_INT >= 30
+                    ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.LONG_PRESS);
+        }
     }
 
     private void refresh(boolean includeHistory) {
+        historyRequested |= includeHistory;
         if (busy || token.isEmpty()) return;
+        boolean loadHistory = historyRequested;
+        historyRequested = false;
         busy = true;
         int current = generation;
         ApiClient api = new ApiClient(base, token);
@@ -563,12 +861,15 @@ public class FocusActivity extends Activity {
                 String raw = api.request("GET", path, null, null);
                 JSONObject next = "null".equals(raw.trim()) ? null : new JSONObject(raw);
                 JSONObject nextDevice = new JSONObject(api.request("GET", "/api/focus/device/", null, null));
-                JSONArray rows = includeHistory ? new JSONArray(api.request("GET", "/api/focus/sessions/", null, null)) : history;
+                JSONArray rows = loadHistory ? new JSONArray(api.request("GET", "/api/focus/sessions/", null, null)) : history;
+                JSONArray days = loadHistory ? fetchWeek(api) : week;
                 main.post(() -> {
                     if (current != generation || isFinishing()) return;
                     busy = false;
                     device = nextDevice;
                     history = rows;
+                    week = days;
+                    if (weekDay(selectedDay) == null) selectedDay = "";
                     errorMessage = "";
                     if (!selected.equals(selectedId)) {
                         refresh(false);
@@ -576,9 +877,19 @@ public class FocusActivity extends Activity {
                     }
                     updateSession(next);
                     render();
+                    if (historyRequested) refresh(false);
                 });
             } catch (Exception error) { failed(current, error); }
         });
+    }
+
+    private JSONArray fetchWeek(ApiClient api) throws Exception {
+        try {
+            return new JSONObject(api.request("GET", "/api/focus/week/", null, null)).getJSONArray("days");
+        } catch (ApiClient.ApiException error) {
+            if (error.status == 404) return new JSONArray();
+            throw error;
+        }
     }
 
     private void sendCommand(String action) {
@@ -586,7 +897,9 @@ public class FocusActivity extends Activity {
         try {
             JSONObject body = new JSONObject().put("command_id", UUID.randomUUID().toString());
             String path = "/api/focus/sessions/";
-            if (!"start".equals(action)) {
+            if ("start".equals(action)) {
+                body.put("goal_minutes", goalMinutes);
+            } else {
                 if (session == null) return;
                 body.put("action", action).put("expected_revision", session.optInt("revision"));
                 path += session.getString("id") + "/transition/";
@@ -660,7 +973,8 @@ public class FocusActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("서버 및 계정").setView(form)
                 .setPositiveButton("로그인", null).setNegativeButton("닫기", null)
                 .setNeutralButton("로그아웃", (d, w) -> {
-                    generation++; busy = false; vault.clear(); token = ""; session = null; selectedId = ""; recordsVisible = false; history = new JSONArray(); render();
+                    generation++; busy = false; vault.clear(); token = ""; session = null; selectedId = "";
+                    recordsVisible = false; history = new JSONArray(); week = new JSONArray(); selectedDay = ""; render();
                 }).create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (busy) return;
@@ -678,8 +992,10 @@ public class FocusActivity extends Activity {
                             if (current != generation || isFinishing()) return;
                             try {
                                 vault.save(origin, auth); base = origin; token = auth;
+                                goalMinutes = preferences.getInt("goal_minutes|" + base, 25);
                                 preferences.edit().putString("server", origin).putString("focus_username", user).apply();
-                                session = null; selectedId = ""; recordsVisible = false; history = new JSONArray(); busy = false;
+                                session = null; selectedId = ""; recordsVisible = false; history = new JSONArray();
+                                week = new JSONArray(); selectedDay = ""; busy = false;
                                 errorMessage = ""; render(); refresh(true);
                             } catch (Exception error) { failed(current, error); }
                         });
