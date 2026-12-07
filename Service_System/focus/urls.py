@@ -9,6 +9,7 @@ urlpatterns = [
     path('week/', views.week),
     path('active/', views.active),
     path('device/', views.device),
+    path('distraction-apps/', views.distraction_apps),
     path('sessions/<uuid:session_id>/', views.detail),
     path('sessions/<uuid:session_id>/transition/', views.transition),
     path('sessions/<uuid:session_id>/events/', views.event),

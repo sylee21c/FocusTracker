@@ -96,7 +96,8 @@ class Outbox:
 class Tracker:
     def __init__(self, outbox, applications, absence_seconds=10):
         self.outbox = outbox
-        self.applications = {name.lower() for name in applications}
+        self.default_applications = {name.lower() for name in applications}
+        self.applications = self.default_applications
         self.absence_seconds = absence_seconds
         self.session = None
         self.missing_since = None
@@ -149,6 +150,8 @@ class Tracker:
                 boundary = min(boundary, self.last_sample)
             self.suspend(boundary)
             self.last_identity = identity
+            configured = session.get('distraction_apps') if session else None
+            self.applications = self.default_applications if configured is None else set(configured)
         self.session = session
         self.persist()
 

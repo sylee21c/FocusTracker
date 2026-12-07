@@ -1,0 +1,25 @@
+{
+  "passed": true,
+  "transport": "real local HTTP",
+  "input": "controlled timestamp and detection trace",
+  "actual_webcam_used": false,
+  "short_absence_events": 0,
+  "absence_seconds": 17,
+  "application_seconds": 4,
+  "event_count_after_replay": 2,
+  "focus_excluded_seconds": 17,
+  "focus_resumed_after_events": true,
+  "changed_event_http_status": 409,
+  "pause_added_events": 0,
+  "snapshot_http_and_bytes_verified": true,
+  "reopened_queue_empty": true,
+  "shared_reference": "5625-B7C4A20E56C1",
+  "anonymous_photo_blocked": true,
+  "gallery_lists_same_record": true,
+  "web_detail_and_authenticated_photo_verified": true,
+  "distraction_apps": {
+    "applies_on_next_session": true,
+    "tracked_executable": "notepad.exe",
+    "events_after_disabling": 0
+  }
+}

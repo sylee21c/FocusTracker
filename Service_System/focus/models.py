@@ -11,6 +11,7 @@ class StudySession(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     title = models.CharField(max_length=100, default='공부 세션')
     goal_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
+    distraction_apps = models.JSONField(null=True, blank=True)
     state = models.CharField(max_length=12, default='running')
     revision = models.PositiveIntegerField(default=1)
     started_at = models.DateTimeField(default=timezone.now)
@@ -71,3 +72,8 @@ class EdgeDevice(models.Model):
     camera_state = models.CharField(max_length=24, default='unknown')
     foreground_app = models.CharField(max_length=120, blank=True)
     queue_pending = models.PositiveIntegerField(default=0)
+
+
+class FocusPreferences(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    distraction_apps = models.JSONField(default=list, blank=True)

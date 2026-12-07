@@ -52,6 +52,22 @@ class FocusTrackerTests(unittest.TestCase):
         self.assertEqual(len(self.messages()), 2)
         self.assertEqual(self.messages()[1]['ended_at'], (self.start + timedelta(seconds=2)).isoformat())
 
+    def test_session_app_list_overrides_fallback_and_empty_list_disables_tracking(self):
+        self.tracker.set_session({**self.session, 'id': 'custom', 'distraction_apps': ['notepad.exe']}, self.start)
+        self.sample(0, True, 'game.exe')
+        self.sample(1, True, 'NotePad.EXE')
+        self.sample(2, True, '')
+        self.assertEqual([entry['app_name'] for entry in self.messages()], ['notepad.exe', 'notepad.exe'])
+
+        self.tracker.set_session({**self.session, 'id': 'disabled', 'distraction_apps': []}, self.start)
+        self.sample(3, True, 'game.exe')
+        self.sample(4, True, 'notepad.exe')
+        self.assertEqual(self.outbox.count(), 2)
+
+        self.tracker.set_session({**self.session, 'id': 'fallback', 'distraction_apps': None}, self.start)
+        self.sample(5, True, 'game.exe')
+        self.assertEqual(self.messages()[-1]['app_name'], 'game.exe')
+
     def test_pause_suppresses_both_streams(self):
         self.session.update(state='paused', revision=2)
         self.tracker.set_session(self.session, self.start)

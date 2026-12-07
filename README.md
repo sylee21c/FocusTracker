@@ -30,6 +30,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-focus.ps1 -Calibrate -A
 
 `powershell -ExecutionPolicy Bypass -File .\scripts\start-focus.ps1 -ConfigureApps`로 실행파일 이름을 입력하고 저장할 수 있습니다. 이후에는 `-Apps` 없이 실행해도 저장된 목록을 사용합니다.
 
+Android의 **설정 → 집중 방해 앱**에서 `notepad.exe`처럼 실행 파일 이름을 한 줄에 하나씩 등록할 수 있습니다. 로그인한 계정에 저장되며, 서버가 새 공부 세션을 만들 때 그 목록을 고정합니다. 저장한 빈 목록은 앱 감지를 끄고, **PC 설정 사용**을 누르면 다음 세션부터 PC에 설정한 목록으로 돌아갑니다. 적용된 목록은 PC 터미널의 `tracked apps=`에서 확인할 수 있습니다.
+
 다른 PC에 설치할 때는 Python 3.12로 `scripts/setup-edge.ps1`을 실행해 CPU용 PyTorch와 YOLOv5 환경을 준비합니다. 현재 작업 PC의 `.venv-edge`는 기존 공통평가에 설치한 Python 3.12 패키지를 재사용합니다.
 
 ## 사용 흐름

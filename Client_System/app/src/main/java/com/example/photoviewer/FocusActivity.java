@@ -24,6 +24,7 @@ import android.widget.ProgressBar;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -976,6 +977,12 @@ public class FocusActivity extends Activity {
                     generation++; busy = false; vault.clear(); token = ""; session = null; selectedId = "";
                     recordsVisible = false; history = new JSONArray(); week = new JSONArray(); selectedDay = ""; render();
                 }).create();
+        if (!token.isEmpty()) {
+            stack(form, button("집중 방해 앱", () -> {
+                dialog.dismiss();
+                editDistractionApps();
+            }), 12);
+        }
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (busy) return;
             try {
@@ -1004,6 +1011,107 @@ public class FocusActivity extends Activity {
             } catch (Exception error) { address.setError(error.getMessage()); }
         }));
         dialog.show();
+    }
+
+    private void editDistractionApps() {
+        LinearLayout panel = column();
+        panel.setPadding(dp(20), dp(12), dp(20), dp(8));
+        stack(panel, text("실행 파일 이름을 한 줄에 하나씩 입력하세요. 다음 공부 세션부터 적용됩니다.", 14, false), 0);
+        EditText names = new EditText(this);
+        names.setHint("예: notepad.exe");
+        names.setGravity(Gravity.TOP | Gravity.START);
+        names.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        names.setMinLines(3);
+        names.setMaxLines(5);
+        names.setEnabled(false);
+        stack(panel, names, 8);
+        TextView status = text("설정을 불러오는 중…", 13, false);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        stack(panel, status, 8);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("집중 방해 앱").setView(panel)
+                .setNegativeButton("닫기", null).setPositiveButton("저장", null)
+                .setNeutralButton("PC 설정 사용", null).create();
+        dialog.show();
+        Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        Button reset = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        save.setEnabled(false);
+        reset.setEnabled(false);
+        int current = generation;
+        ApiClient api = new ApiClient(base, token);
+        save.setOnClickListener(view -> {
+            JSONArray apps = new JSONArray();
+            for (String name : names.getText().toString().split("[,\\r\\n]+")) {
+                if (!name.trim().isEmpty()) apps.put(name.trim());
+            }
+            if (apps.length() > 20) {
+                status.setText("최대 20개까지 저장할 수 있어요.");
+                return;
+            }
+            if (apps.length() == 0) {
+                new AlertDialog.Builder(this).setMessage("다음 세션부터 지정 앱을 감지하지 않을까요?")
+                        .setNegativeButton("취소", null)
+                        .setPositiveButton("저장", (d, w) ->
+                                saveDistractionApps(dialog, status, api, current, apps)).show();
+                return;
+            }
+            saveDistractionApps(dialog, status, api, current, apps);
+        });
+        reset.setOnClickListener(view -> saveDistractionApps(dialog, status, api, current, JSONObject.NULL));
+        network.execute(() -> {
+            try {
+                JSONObject result = new JSONObject(api.request("GET", "/api/focus/distraction-apps/", null, null));
+                JSONArray apps = result.optJSONArray("apps");
+                List<String> lines = new ArrayList<>();
+                if (apps != null) {
+                    for (int i = 0; i < apps.length(); i++) lines.add(apps.getString(i));
+                }
+                main.post(() -> {
+                    if (!dialog.isShowing() || current != generation || isFinishing()) return;
+                    names.setText(String.join("\n", lines));
+                    names.setEnabled(true);
+                    save.setEnabled(true);
+                    reset.setEnabled(apps != null);
+                    status.setText(apps == null ? "현재 PC 설정을 사용 중이에요."
+                            : apps.length() == 0 ? "현재 방해 앱 감지가 꺼져 있어요." : "");
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (!dialog.isShowing() || current != generation || isFinishing()) return;
+                    status.setText(error instanceof ApiClient.ApiException && ((ApiClient.ApiException) error).status == 404
+                            ? "서버를 최신 버전으로 업데이트해 주세요." : "설정을 불러오지 못했어요. 서버 연결을 확인해 주세요.");
+                });
+            }
+        });
+    }
+
+    private void saveDistractionApps(AlertDialog dialog, TextView status, ApiClient api, int current, Object apps) {
+        Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        Button reset = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        boolean canReset = reset.isEnabled();
+        save.setEnabled(false);
+        reset.setEnabled(false);
+        status.setText("저장 중…");
+        network.execute(() -> {
+            try {
+                byte[] body = new JSONObject().put("apps", apps).toString().getBytes(StandardCharsets.UTF_8);
+                api.request("PUT", "/api/focus/distraction-apps/", body, "application/json");
+                main.post(() -> {
+                    if (current != generation || isFinishing()) return;
+                    dialog.dismiss();
+                    Toast.makeText(this, "저장했어요. 다음 공부 세션부터 적용돼요.", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (!dialog.isShowing() || current != generation || isFinishing()) return;
+                    save.setEnabled(true);
+                    reset.setEnabled(canReset);
+                    status.setText(error instanceof ApiClient.ApiException && ((ApiClient.ApiException) error).status == 400
+                            ? "경로를 빼고 notepad.exe처럼 실행 파일 이름만 입력해 주세요."
+                            : "저장하지 못했어요. 서버 연결을 확인한 뒤 다시 저장해 주세요.");
+                });
+            }
+        });
     }
 
     private void photoGallery(int page) {

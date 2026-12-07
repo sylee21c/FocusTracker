@@ -135,11 +135,17 @@ def main():
     started = time.monotonic()
     print('FOCUS server=' + args.server + ' apps=' + ','.join(apps), flush=True)
     try:
+        previous_session_id = None
         while not args.seconds or time.monotonic() - started < args.seconds:
             now = datetime.now(timezone.utc)
             ok, frame = camera.read() if detector is not None else (False, None)
             fresh = time.monotonic() - network.updated <= 4
             tracker.set_session(network.session if fresh else None, now)
+            session_id = tracker.session['id'] if tracker.session else None
+            if session_id and session_id != previous_session_id:
+                configured = ','.join(sorted(tracker.applications)) or '(none)'
+                print(f'FOCUS session={session_id} tracked apps={configured}', flush=True)
+            previous_session_id = session_id
             present = None
             photo = None
             if ok:
@@ -159,7 +165,7 @@ def main():
             else:
                 network.camera = 'error'
             current_app = foreground_application()
-            network.app = current_app if current_app in apps else ''
+            network.app = current_app if current_app in tracker.applications else ''
             tracker.sample(now, present, current_app, photo)
             if ok and not args.no_preview:
                 state = network.session['state'] if network.session and fresh else 'offline / no session'

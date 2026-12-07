@@ -26,7 +26,7 @@ def main():
         directory = Path(temporary)
         env = dict(os.environ, DJANGO_DB_PATH=str(directory / 'test.sqlite3'),
                    DJANGO_MEDIA_ROOT=str(directory / 'media'), FOCUS_MEDIA_ROOT=str(directory / 'focus-media'), PYTHONUTF8='1')
-        python = ROOT / '.venv/Scripts/python.exe'
+        python = os.environ.get('FOCUS_SERVER_PYTHON', ROOT / '.venv/Scripts/python.exe')
         manage = ROOT / 'Service_System/manage.py'
         token = secrets.token_hex(20)
         password = secrets.token_urlsafe(20)
@@ -127,6 +127,32 @@ def main():
                 'command_id': str(uuid.uuid4()), 'action': 'stop', 'expected_revision': paused['revision']}).json()
             assert ended['state'] == 'ended'
             assert client.get('/api/focus/active/') is None
+            apps_path = '/api/focus/distraction-apps/'
+            response = http.put(origin + apps_path, json={'apps': ['Notepad.exe']}, timeout=5)
+            response.raise_for_status()
+            assert response.json() == {'apps': ['notepad.exe']}
+            configured = post('/api/focus/sessions/', {'command_id': str(uuid.uuid4())}).json()
+            assert configured['distraction_apps'] == ['notepad.exe']
+            response = http.put(origin + apps_path, json={'apps': []}, timeout=5)
+            response.raise_for_status()
+            tracker.set_session(client.get('/api/focus/active/'), datetime.now(timezone.utc))
+            assert tracker.applications == {'notepad.exe'}
+            tracker.sample(datetime.now(timezone.utc), True, 'game.exe')
+            assert outbox.count() == 0
+            tracker.sample(datetime.now(timezone.utc), True, 'notepad.exe')
+            tracker.sample(datetime.now(timezone.utc), True, '')
+            while client.deliver_one(reopened):
+                pass
+            configured_id = configured['id']
+            recorded = client.get(f'/api/focus/sessions/{configured_id}/')['events']
+            assert [item['app_name'] for item in recorded] == ['notepad.exe']
+            post(f'/api/focus/sessions/{configured_id}/transition/', {
+                'command_id': str(uuid.uuid4()), 'action': 'stop', 'expected_revision': configured['revision']})
+            disabled = post('/api/focus/sessions/', {'command_id': str(uuid.uuid4())}).json()
+            assert disabled['distraction_apps'] == []
+            tracker.set_session(client.get('/api/focus/active/'), datetime.now(timezone.utc))
+            tracker.sample(datetime.now(timezone.utc), True, 'notepad.exe')
+            assert outbox.count() == 0
             result = {
                 'passed': True, 'transport': 'real local HTTP', 'input': 'controlled timestamp and detection trace',
                 'actual_webcam_used': False, 'short_absence_events': 0,
@@ -137,6 +163,11 @@ def main():
                 'shared_reference': absence['reference'], 'anonymous_photo_blocked': True,
                 'gallery_lists_same_record': True,
                 'web_detail_and_authenticated_photo_verified': True,
+                'distraction_apps': {
+                    'applies_on_next_session': True,
+                    'tracked_executable': recorded[0]['app_name'],
+                    'events_after_disabling': outbox.count(),
+                },
             }
             evidence = ROOT / 'evidence'
             evidence.mkdir(exist_ok=True)

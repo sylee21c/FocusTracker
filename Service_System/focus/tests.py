@@ -59,6 +59,40 @@ class SessionApiTests(APITestCase):
         self.create()
         self.assertEqual(self.client.post('/api/focus/sessions/', {'command_id': str(uuid.uuid4())}).status_code, 409)
 
+    def test_distraction_apps_are_private_and_apply_to_the_next_session(self):
+        path = '/api/focus/distraction-apps/'
+        previous = self.create()
+        self.assertIsNone(previous['distraction_apps'])
+        saved = self.client.put(path, {'apps': [' NotePad.EXE ', 'notepad.exe', 'game.exe']}, format='json')
+        self.assertEqual(saved.json(), {'apps': ['notepad.exe', 'game.exe']})
+        self.assertIsNone(self.client.get('/api/focus/active/').json()['distraction_apps'])
+
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get(path).json(), {'apps': None})
+        self.client.force_authenticate(self.user)
+
+        self.assertEqual(self.command(previous, 'stop').status_code, 200)
+        current = self.create()
+        self.assertEqual(current['distraction_apps'], ['notepad.exe', 'game.exe'])
+        self.assertEqual(self.client.put(path, {'apps': []}, format='json').json(), {'apps': []})
+        self.assertEqual(self.command(current, 'stop').status_code, 200)
+        disabled = self.create()
+        self.assertEqual(disabled['distraction_apps'], [])
+        self.assertEqual(self.client.put(path, {'apps': None}, format='json').json(), {'apps': None})
+        self.assertEqual(self.client.get('/api/focus/active/').json()['distraction_apps'], [])
+        self.assertEqual(self.command(disabled, 'stop').status_code, 200)
+        self.assertIsNone(self.create()['distraction_apps'])
+
+    def test_distraction_apps_reject_invalid_values_without_overwriting(self):
+        path = '/api/focus/distraction-apps/'
+        self.assertEqual(self.client.put(path, {'apps': ['notepad.exe']}, format='json').status_code, 200)
+        for apps in [['C:/Windows/notepad.exe'], ['C:\\notepad.exe'], ['notepad'], ['.exe'], [False], ['app.exe'] * 21]:
+            with self.subTest(apps=apps):
+                self.assertEqual(self.client.put(path, {'apps': apps}, format='json').status_code, 400)
+        self.assertEqual(self.client.get(path).json(), {'apps': ['notepad.exe']})
+        self.client.force_authenticate(None)
+        self.assertIn(self.client.get(path).status_code, (401, 403))
+
     def test_goal_validates_persists_and_is_part_of_command_replay(self):
         command = {'command_id': str(uuid.uuid4()), 'goal_minutes': 50}
         self.assertEqual(self.client.post('/api/focus/sessions/', {**command, 'goal_minutes': 481}).status_code, 400)

@@ -1,3 +1,5 @@
+import re
+
 from rest_framework import serializers
 from rest_framework.reverse import reverse
 
@@ -29,10 +31,26 @@ class SessionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = StudySession
-        fields = ['id', 'title', 'goal_minutes', 'state', 'revision', 'started_at', 'changed_at', 'ended_at', 'summary', 'events']
+        fields = ['id', 'title', 'goal_minutes', 'distraction_apps', 'state', 'revision', 'started_at',
+                  'changed_at', 'ended_at', 'summary', 'events']
 
     def get_summary(self, obj):
         return summary(obj, include_timeline=self.context.get('timeline', False) and obj.state == 'ended')
+
+
+class DistractionAppsInput(serializers.Serializer):
+    apps = serializers.ListField(child=serializers.JSONField(), max_length=20, allow_null=True)
+
+    def validate_apps(self, apps):
+        if apps is None:
+            return None
+        names = []
+        for value in apps:
+            name = value.strip().lower() if isinstance(value, str) else ''
+            if not (4 < len(name) <= 120 and name.endswith('.exe')) or re.search(r'[<>:"/\\|?*,\x00-\x1f]', name):
+                raise serializers.ValidationError('경로 없이 notepad.exe처럼 실행 파일 이름만 입력하세요.')
+            names.append(name)
+        return list(dict.fromkeys(names))
 
 
 class EventInput(serializers.Serializer):

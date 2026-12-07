@@ -18,8 +18,8 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.fields import IntegerField
 
-from .models import BehaviorEvent, EdgeDevice, SessionCommand, SessionPause, StudySession
-from .serializers import EventInput, EventSerializer, SessionSerializer
+from .models import BehaviorEvent, EdgeDevice, FocusPreferences, SessionCommand, SessionPause, StudySession
+from .serializers import DistractionAppsInput, EventInput, EventSerializer, SessionSerializer
 from .summary import summary
 
 
@@ -33,6 +33,25 @@ def owned_sessions(request):
 
 def owned_events(request):
     return BehaviorEvent.objects.filter(session__owner=request.user).select_related('session')
+
+
+def saved_distraction_apps(owner):
+    return FocusPreferences.objects.filter(owner=owner).values_list('distraction_apps', flat=True).first()
+
+
+@api_view(['GET', 'PUT'])
+@permission_classes([IsAuthenticated])
+def distraction_apps(request):
+    if request.method == 'GET':
+        return Response({'apps': saved_distraction_apps(request.user)})
+    form = DistractionAppsInput(data=request.data)
+    form.is_valid(raise_exception=True)
+    apps = form.validated_data['apps']
+    if apps is None:
+        FocusPreferences.objects.filter(owner=request.user).delete()
+    else:
+        FocusPreferences.objects.update_or_create(owner=request.user, defaults={'distraction_apps': apps})
+    return Response({'apps': apps})
 
 
 @login_required
@@ -167,8 +186,9 @@ def command(request, session_id, action):
             if action == 'start':
                 if StudySession.objects.filter(owner=request.user, state__in=['running', 'paused']).exists():
                     return Response({'detail': '진행 중인 세션을 먼저 종료하세요.'}, status=409)
-                session = StudySession.objects.create(owner=request.user, title=title, goal_minutes=goal,
-                                                      started_at=now, changed_at=now)
+                session = StudySession.objects.create(
+                    owner=request.user, title=title, goal_minutes=goal, started_at=now, changed_at=now,
+                    distraction_apps=saved_distraction_apps(request.user))
             else:
                 session = get_object_or_404(StudySession.objects.select_for_update(), owner=request.user, pk=session_id)
                 if session.revision != revision:
