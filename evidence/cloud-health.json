@@ -1,0 +1,10 @@
+{
+  "checked_at": "2026-12-08T01:29:43.9192709+09:00",
+  "url": "https://blackponge.pythonanywhere.com/api/focus/health/",
+  "http_status": 200,
+  "response": {
+    "status": "ok",
+    "service": "FocusTracker",
+    "api_version": 1
+  }
+}
