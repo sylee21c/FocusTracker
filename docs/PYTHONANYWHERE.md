@@ -10,7 +10,7 @@ PYTHON_BIN=python3.13 bash Service_System/deploy/setup_pythonanywhere.sh --domai
 .venv/bin/python Service_System/manage.py createsuperuser
 ```
 
-Web에서 Python 버전은 가상환경과 맞춥니다. Source code와 Working directory는 `/home/blackponge/FocusTracker/PhotoBlogServer`, Virtualenv는 `/home/blackponge/FocusTracker/.venv`를 지정합니다.
+Web에서 Python 버전은 가상환경과 맞춥니다. Source code와 Working directory는 `/home/blackponge/FocusTracker/Service_System`, Virtualenv는 `/home/blackponge/FocusTracker/.venv`를 지정합니다.
 
 Web의 WSGI configuration file은 생성된 `.runtime/pythonanywhere_wsgi.py`를 읽도록 설정합니다.
 

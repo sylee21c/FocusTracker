@@ -1,6 +1,6 @@
 {
   "file": "focustracker-server.zip",
-  "sha256": "e46ec485606e4759d1e8964956e9ba8687b46b416b6bc277f4e5cd8c898acaea",
+  "sha256": "a6c3e60b34bf088f22e5a6c06b0ab332b02141fcd57ec0dfa1b0e6dbeeeafc85",
   "files": 68,
   "excludes": [
     "database",
