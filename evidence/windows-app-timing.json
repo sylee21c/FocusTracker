@@ -1,0 +1,10 @@
+{
+  "scope": "real Windows Notepad and Edge recorder; isolated local Django over HTTP",
+  "reference_method": "independent monotonic stopwatch observing the selected HWND every 50 ms",
+  "foreground_seconds": 12.08,
+  "recorded_seconds": 12.01,
+  "duration_difference_seconds": -0.07,
+  "foreground_records": 1,
+  "background_seconds": 10.02,
+  "background_records": 0
+}

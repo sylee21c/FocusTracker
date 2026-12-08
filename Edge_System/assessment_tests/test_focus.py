@@ -98,6 +98,22 @@ class FocusTrackerTests(unittest.TestCase):
         self.sample(20, True, '')
         self.assertEqual(self.messages()[-1]['ended_at'], (self.start + timedelta(seconds=1)).isoformat())
 
+    def test_repolling_existing_session_after_a_gap_keeps_new_intervals_open(self):
+        for seconds in range(12, 24):
+            now = self.start + timedelta(seconds=seconds)
+            self.tracker.set_session(self.session, now)
+            self.sample(seconds, False, 'game.exe')
+        self.tracker.set_session(self.session, self.start + timedelta(seconds=24))
+        self.sample(24, True, '')
+
+        events = self.messages()
+        self.assertEqual(len(events), 4)
+        for kind in ('application', 'absence'):
+            opened, closed = (event for event in events if event['kind'] == kind)
+            self.assertEqual(opened['id'], closed['id'])
+            self.assertEqual(opened['started_at'], (self.start + timedelta(seconds=12)).isoformat())
+            self.assertEqual(closed['ended_at'], (self.start + timedelta(seconds=24)).isoformat())
+
     def test_recovery_immediately_after_open_keeps_valid_end(self):
         self.sample(0, True, 'game.exe')
         Tracker(Outbox(self.temporary.name), ['game.exe'])

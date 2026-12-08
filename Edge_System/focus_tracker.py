@@ -137,7 +137,6 @@ class Tracker:
         for kind in list(self.open_intervals):
             self.close(kind, when)
         self.missing_since = None
-        self.last_identity = None
         self.last_sample = when
         self.persist()
 
