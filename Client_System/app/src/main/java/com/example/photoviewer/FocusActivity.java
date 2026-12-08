@@ -77,6 +77,7 @@ public class FocusActivity extends Activity {
     private int goalMinutes;
     private boolean historyRequested;
     private TextView timer;
+    private TextView timerCaption;
     private TextView connectionStatus;
     private TextView connectionTip;
     private TextView goalCaption;
@@ -218,6 +219,7 @@ public class FocusActivity extends Activity {
         renderedScreen = screen;
         int scrollPosition = scroll == null ? 0 : scroll.getScrollY();
         timer = null;
+        timerCaption = null;
         connectionStatus = null;
         connectionTip = null;
         goalProgress = null;
@@ -318,8 +320,6 @@ public class FocusActivity extends Activity {
 
     private void updateLiveViews() {
         updateTimer();
-        setTextIfChanged(connectionStatus, connectionLabel());
-        updateConnectionTip();
         JSONObject totals = session == null ? null : session.optJSONObject("summary");
         if (totals == null || pauseValue == null) return;
         setTextIfChanged(absenceValue, metricValue(totals.optJSONObject("absence")));
@@ -394,10 +394,11 @@ public class FocusActivity extends Activity {
         timer.setTextColor(PAPER);
         timer.setGravity(Gravity.CENTER);
         stack(card, timer, 18);
-        TextView caption = text(away || distracted ? "공부 시간 집계 중지" : ended ? "실제 공부 시간" : "공부 시간", 13, false);
-        caption.setTextColor(TIMER_MUTED);
-        caption.setGravity(Gravity.CENTER);
-        stack(card, caption, 0);
+        timerCaption = text("공부 시간", 13, false);
+        timerCaption.setTextColor(TIMER_MUTED);
+        timerCaption.setGravity(Gravity.CENTER);
+        timerCaption.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        stack(card, timerCaption, 0);
         if (session != null && session.optInt("goal_minutes") > 0) {
             renderGoalProgress(card, session.optInt("goal_minutes"));
         }
@@ -503,19 +504,20 @@ public class FocusActivity extends Activity {
         LinearLayout readiness = column();
         readiness.setPadding(dp(14), dp(11), dp(14), dp(11));
         readiness.setBackground(surface(PAPER, 14, LINE));
-        connectionStatus = text(connectionLabel(), 13, true);
+        connectionStatus = text("", 13, true);
         stack(readiness, connectionStatus, 0);
         connectionTip = text("", 13, false);
         connectionTip.setTextColor(MUTED);
         stack(readiness, connectionTip, 4);
-        updateConnectionTip();
+        updateTimer();
         stack(content, readiness, 13);
     }
 
-    private void updateConnectionTip() {
+    private void updateConnectionTip(boolean syncDelayed) {
         if (connectionTip == null) return;
         String hint = "";
-        if (!device.optBoolean("online")) hint = "PC에서 FocusTracker 기록기를 켜 주세요.";
+        if (syncDelayed) hint = "서버 응답을 받으면 공부 시간을 다시 표시해요.";
+        else if (!device.optBoolean("online")) hint = "PC에서 FocusTracker 기록기를 켜 주세요.";
         else if ("absent".equals(device.optString("camera_state"))) hint = "앉은 자세에서 상체가 웹캠에 보이도록 맞춰 주세요.";
         else if ("error".equals(device.optString("camera_state"))) hint = "USB 웹캠을 연결한 뒤 PC 기록기를 다시 켜 주세요.";
         else if (!"present".equals(device.optString("camera_state"))) hint = "PC 기록기의 카메라가 준비되면 자리 감지가 시작돼요.";
@@ -811,17 +813,22 @@ public class FocusActivity extends Activity {
     }
 
     private void updateTimer() {
+        long elapsedSinceSync = SystemClock.elapsedRealtime() - sessionReceivedAt;
+        String state = session == null ? "" : session.optString("state");
+        boolean syncDelayed = "running".equals(state) && FocusTimer.isStale(elapsedSinceSync);
+        setTextIfChanged(connectionStatus, syncDelayed ? "서버 응답 대기" : connectionLabel());
+        updateConnectionTip(syncDelayed);
         if (timer == null || session == null) return;
         JSONObject totals = session.optJSONObject("summary");
         if (totals == null) return;
-        double seconds = totals.optDouble("focus_seconds",
+        double confirmed = totals.optDouble("focus_seconds",
                 totals.optDouble("elapsed_seconds", 0) - totals.optDouble("pause_seconds", 0));
         String focus = totals.optString("focus_status");
-        if ("running".equals(session.optString("state"))
-                && !"absence".equals(focus) && !"application".equals(focus)) {
-            seconds += Math.max(0, SystemClock.elapsedRealtime() - sessionReceivedAt) / 1000.0;
-        }
+        double seconds = FocusTimer.displaySeconds(confirmed, state, focus, elapsedSinceSync);
         setTextIfChanged(timer, duration(seconds));
+        setTextIfChanged(timerCaption, syncDelayed ? "마지막으로 확인한 공부 시간"
+                : "ended".equals(state) ? "실제 공부 시간"
+                : "absence".equals(focus) || "application".equals(focus) ? "공부 시간 집계 중지" : "공부 시간");
         if (goalProgress != null) {
             int goal = goalProgress.getMax();
             int completed = (int)Math.max(0, Math.min(goal, seconds));
@@ -832,9 +839,9 @@ public class FocusActivity extends Activity {
         }
     }
 
-    private void updateSession(JSONObject next) {
+    private void updateSession(JSONObject next, long receivedAt) {
         session = next;
-        sessionReceivedAt = SystemClock.elapsedRealtime();
+        sessionReceivedAt = receivedAt;
         if (session == null || !"focused".equals(focusStatus()) || !visible) return;
         int goal = session.optInt("goal_minutes");
         if (goal <= 0 || "absent".equals(device.optString("camera_state"))) return;
@@ -860,6 +867,7 @@ public class FocusActivity extends Activity {
             try {
                 String path = selected.isEmpty() ? "/api/focus/active/" : "/api/focus/sessions/" + selected + "/";
                 String raw = api.request("GET", path, null, null);
+                long receivedAt = SystemClock.elapsedRealtime();
                 JSONObject next = "null".equals(raw.trim()) ? null : new JSONObject(raw);
                 JSONObject nextDevice = new JSONObject(api.request("GET", "/api/focus/device/", null, null));
                 JSONArray rows = loadHistory ? new JSONArray(api.request("GET", "/api/focus/sessions/", null, null)) : history;
@@ -876,7 +884,7 @@ public class FocusActivity extends Activity {
                         refresh(false);
                         return;
                     }
-                    updateSession(next);
+                    updateSession(next, receivedAt);
                     render();
                     if (historyRequested) refresh(false);
                 });
@@ -925,11 +933,12 @@ public class FocusActivity extends Activity {
                 JSONObject savedCommand = new JSONObject(saved);
                 String raw = api.request("POST", savedCommand.getString("path"),
                         savedCommand.getJSONObject("body").toString().getBytes(StandardCharsets.UTF_8), "application/json");
+                long receivedAt = SystemClock.elapsedRealtime();
                 JSONObject next = new JSONObject(raw);
                 preferences.edit().remove("command|" + origin).commit();
                 main.post(() -> {
                     if (current != generation || isFinishing()) return;
-                    busy = false; updateSession(next); errorMessage = "";
+                    busy = false; updateSession(next, receivedAt); errorMessage = "";
                     selectedId = "ended".equals(next.optString("state")) ? next.optString("id") : "";
                     render(); refresh(true);
                 });
