@@ -41,6 +41,34 @@ class FocusTrackerTests(unittest.TestCase):
         self.assertEqual(messages[1]['ended_at'], (self.start + timedelta(seconds=16)).isoformat())
         self.assertEqual(len(list(Path(self.temporary.name).glob('*.jpg'))), 1)
 
+    def test_absence_threshold_requires_an_absent_sample_at_or_after_ten_seconds(self):
+        for last_absent, observed_return, expected_records in (
+            (8.25, 8.50, 0),
+            (9.75, 9.90, 0),
+            (9.90, 10.00, 0),
+            (10.00, 10.25, 1),
+            (11.25, 11.50, 1),
+            (14.75, 15.00, 1),
+        ):
+            with self.subTest(last_absent=last_absent, observed_return=observed_return):
+                outbox = Outbox(Path(self.temporary.name) / str(observed_return))
+                tracker = Tracker(outbox, [])
+                tracker.set_session(self.session, self.start)
+                for tick in range(int(last_absent * 4) + 1):
+                    tracker.sample(self.start + timedelta(seconds=tick / 4), False, '', b'photo')
+                if last_absent % 0.25:
+                    tracker.sample(self.start + timedelta(seconds=last_absent), False, '', b'photo')
+                returned = self.start + timedelta(seconds=observed_return)
+                tracker.sample(returned, True, '')
+                with outbox.connect() as db:
+                    messages = [json.loads(row[0]) for row in db.execute('SELECT payload FROM messages ORDER BY sequence')]
+                self.assertEqual(len(messages), expected_records * 2)
+                if expected_records:
+                    opened, closed = messages
+                    self.assertEqual(opened['id'], closed['id'])
+                    self.assertEqual(opened['started_at'], self.start.isoformat())
+                    self.assertEqual(closed['ended_at'], returned.isoformat())
+
     def test_camera_failure_does_not_count_as_absence(self):
         for second in range(20): self.sample(second, None)
         self.assertEqual(self.outbox.count(), 0)
